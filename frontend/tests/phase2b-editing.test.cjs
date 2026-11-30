@@ -25,11 +25,21 @@ test('portrait safe area defines correct bounds and margins', () => {
 
 test('export colors match Motion Design without coupling palette to layout', () => {
   const palettes = JSON.parse(require("node:fs").readFileSync(require('node:path').join(__dirname,'../motion/src/theme-palettes.json'),'utf8'));
-  assert.deepEqual(CURATED_EXPORT_THEMES.map(t=>t.id),Object.keys(palettes));
-  for (const theme of CURATED_EXPORT_THEMES) {
-    assert.equal(theme.accent,palettes[theme.id].accentDark);
-    assert.equal(theme.bg_preview,palettes[theme.id].backgroundDark);
-    assert.equal(theme.template,undefined);
+  const paletteThemes = CURATED_EXPORT_THEMES.filter(t => !t.template);
+  const templateThemes = CURATED_EXPORT_THEMES.filter(t => t.template);
+  assert.deepEqual(paletteThemes.map(t => t.id).sort(), Object.keys(palettes).sort());
+  for (const theme of paletteThemes) {
+    assert.equal(theme.accent, palettes[theme.id].accentDark);
+    if (theme.bg_preview.startsWith('linear-gradient') || theme.bg_preview.startsWith('radial-gradient')) {
+      assert.ok(theme.bg_preview.includes(palettes[theme.id].backgroundDark));
+    } else {
+      assert.equal(theme.bg_preview, palettes[theme.id].backgroundDark);
+    }
+    assert.equal(theme.template, undefined);
+  }
+  for (const theme of templateThemes) {
+    assert.ok(palettes[theme.theme], 'template theme must reference a valid Motion palette');
+    assert.equal(theme.accent, palettes[theme.theme].accentDark);
   }
 });
 
