@@ -20,7 +20,7 @@ Fovea Studio (https://fovea.si) separates vocals, aligns lyrics to audio at the 
 - **Short-Form Music Promoters**: Export 9:16 clips framed for social feeds alongside 16:9 widescreen videos from a single alignment.
 
 ## Pricing & Credits
-- **Free Trial**: 60 free permanent credits upon sign-up and email confirmation (makes about 2 songs). No credit card required.
+- **Free Trial**: 60 free permanent credits upon sign-up and email verification, or with Google sign-in (makes about 2 songs). No credit card required.
 - **Creator Plan**: $9.99/month for 300 monthly credits (10 songs (~$1 per song)).
 - **Pro Plan**: $19.99/month for 800 monthly credits (about 26 songs).
 - **Studio Plan**: $29.99/month for 1,500 monthly credits (50 songs).

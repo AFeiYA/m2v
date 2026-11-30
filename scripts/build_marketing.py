@@ -63,6 +63,15 @@ SITEMAP_PATHS = [
     '/refunds',
 ]
 
+# These pages include their own #how-it-works and #faq sections.
+# Homepage and pages without those sections keep linking to the homepage anchors.
+LOCAL_SECTION_NAV_PAGES = frozenset({
+    'lyric-alignment',
+    'lrc-to-video',
+    'vertical-lyric-video',
+    'multilingual-lyric-sync',
+})
+
 
 def env_int(name):
     template = (ROOT / '.env.example').read_text()
@@ -141,7 +150,7 @@ def software_app_json_ld():
             "price": "0",
             "priceCurrency": "USD",
             "name": "Free Starter",
-            "description": f"{rate['free']} free credits to create your first lyric videos, no credit card required",
+            "description": f"{rate['free']} free credits after email verification, or with Google sign-in, to create your first lyric videos, no credit card required",
         }
     ]
     for product in catalog():
@@ -240,8 +249,12 @@ def shell(title, description, content, *, page='home', path=None, extra_json_ld=
     canonical_path = '/' if page == 'home' else '/' + (path or page)
     canonical = CANONICAL_ORIGIN + canonical_path
     og_image = CANONICAL_ORIGIN + '/og-image.png'
-    how_href = '/#how-it-works'
-    faq_href = '/#faq'
+    if page in LOCAL_SECTION_NAV_PAGES:
+        how_href = '#how-it-works'
+        faq_href = '#faq'
+    else:
+        how_href = '/#how-it-works'
+        faq_href = '/#faq'
 
     def nav(name, url, key, extra=''):
         current = ' aria-current="page"' if page == key else ''
@@ -329,6 +342,14 @@ def faq(items):
     return ''.join(blocks)
 
 
+def faq_answer(items, question):
+    """Look up one FAQ answer by its question title, independent of list order."""
+    matches = [answer for item_question, answer in items if item_question == question]
+    if len(matches) != 1:
+        raise KeyError(question)
+    return matches[0]
+
+
 def shared_product_faq():
     facts = plain_credit_facts()
     return [
@@ -336,7 +357,7 @@ def shared_product_faq():
         ('Which audio formats are supported?', f'Upload MP3, WAV, or FLAC, up to {env_int("MAX_UPLOAD_SIZE_MB")} MB per file. You can also paste a public song link to import audio and lyrics. Lyrics can be pasted as text or uploaded as TXT or LRC.'),
         ('Which lyric languages are supported?', 'Set the language to auto-detect, or choose English, Chinese, Japanese, or Korean before alignment. Auto-detect follows the lyric text. Those four are the explicit languages the aligner accepts. After alignment you can still correct any word.'),
         ('How accurate is the alignment?', 'Alignment is word-level, after vocal separation, and it can be wrong. Long instrumental breaks, repeated sections, ad-libs, and lyrics that do not match the vocal are the usual trouble spots. The product does not guarantee a perfect sync, and the samples on this site use synthetic timings rather than a measured accuracy score. Listen through the song and drag a word if it is off, then export.'),
-        ('How do credits work?', f'Credits pay for processing. They are not cash. A new account receives {facts["free"]} permanent credits once, with no card. That is {facts["alignment"]} credits to align a song, including vocal separation, and {facts["export"]} credits to unlock browser video exports for that song, so {facts["free"]} credits cover {facts["free_songs"]}. On Creator (${facts["creator_price"]} for {facts["creator_credits"]} credits, {facts["creator_songs"]} songs) a song is {facts["per_song"]}. After a song is unlocked, further browser exports of that song in 16:9 or 9:16, other layouts, and clips are 0 credits. Cloud server rendering, when you choose it, uses compute credits. The credit price of a song stays {facts["song"]} credits on every plan.'),
+        ('How do credits work?', f'Credits pay for processing. They are not cash. A new account receives {facts["free"]} permanent credits only after email verification, or when signing in with Google, with no card. That is {facts["alignment"]} credits to align a song, including vocal separation, and {facts["export"]} credits to unlock browser video exports for that song, so {facts["free"]} credits cover {facts["free_songs"]}. On Creator (${facts["creator_price"]} for {facts["creator_credits"]} credits, {facts["creator_songs"]} songs) a song is {facts["per_song"]}. After a song is unlocked, further browser exports of that song in 16:9 or 9:16, other layouts, and clips are 0 credits. Cloud server rendering, when you choose it, uses compute credits. The credit price of a song stays {facts["song"]} credits on every plan.'),
         ('How do credit reservations and expiry work?', 'Starting an alignment or a paid export reserves the quoted credits before the work runs. Success settles that reservation and does not charge it again. Failure or interruption releases the hold. Editing and previewing do not reserve credits. Monthly subscription credits expire at the end of the billing period and do not roll over. Expiring credits are used before permanent credits. The free credits on a new account are permanent and do not expire. A failed job cannot turn credits that have already expired into permanent credits.'),
     ]
 
@@ -379,14 +400,14 @@ def home_specs():
 
 def home_page():
     facts = plain_credit_facts()
-    return f'''<section class="hero page-width"><div class="hero-copy"><p class="eyebrow"><span class="live-dot"></span> FOVEA STUDIO · WORD-LEVEL LYRIC ALIGNMENT</p><h1>Word-synced<br>lyrics for your song<br><em>and video.</em></h1><p class="lead">Upload your track and lyrics, or paste a public song link you have permission to use. Each word is aligned automatically after vocal separation. Drag any word boundary to refine timing, then export a 16:9 or 9:16 MP4.</p><div class="actions"><a class="button primary" href="/app">Try free, no card required <span aria-hidden="true">↗</span></a><a class="text-link" href="#the-look">Watch the layouts <span aria-hidden="true">↓</span></a></div><p class="fine">{facts["free"]} free credits, {facts["free_songs"]}. No card required. <a href="/contact">Contact support</a></p><div class="hero-tags"><span>Vocal separation &amp; word alignment</span><span>EN · ZH · JA · KO</span><span>Word-level timing edits</span><span>MP4 · 16:9 and 9:16</span></div></div>
+    return f'''<section class="hero page-width"><div class="hero-copy"><p class="eyebrow"><span class="live-dot"></span> FOVEA STUDIO · WORD-LEVEL LYRIC ALIGNMENT</p><h1>Word-synced<br>lyrics for your song<br><em>and video.</em></h1><p class="lead">Upload your track and lyrics, or paste a public song link you have permission to use. Each word is aligned automatically after vocal separation. Drag any word boundary to refine timing, then export a 16:9 or 9:16 MP4.</p><div class="actions"><a class="button primary" href="/app">Try free, no card required <span aria-hidden="true">↗</span></a><a class="text-link" href="#the-look">Watch the layouts <span aria-hidden="true">↓</span></a></div><p class="fine">{facts["free"]} free credits after email verification or Google sign-in, {facts["free_songs"]}. No card required. <a href="/contact">Contact support</a></p><div class="hero-tags"><span>Vocal separation &amp; word alignment</span><span>EN · ZH · JA · KO</span><span>Word-level timing edits</span><span>MP4 · 16:9 and 9:16</span></div></div>
 {hero_media()}</section>
 <section class="workflow page-width" id="how-it-works"><div class="section-title"><p class="eyebrow">LESS FRICTION. MORE CREATING.</p><h2>From your audio track<br>to exact word timing.</h2></div><div class="steps"><article><span class="step-num">01</span><h3>Align your lyrics automatically</h3><p>Upload your track and lyrics, or paste a public song link. MP3, WAV, or FLAC. Vocals are separated and lyrics are aligned automatically to every word.</p></article><article><span class="step-num">02</span><h3>Refine only what needs it</h3><p>Listen to the aligned lyrics and jump straight to flagged timing warnings. Drag word boundaries on the timeline and save your edits.</p></article><article><span class="step-num">03</span><h3>Find your look. Export.</h3><p>Choose portrait scroll, dual-line karaoke, or kinetic poster, then export the full song or sentence-snapped clips as 720p or 1080p MP4.</p></article></div></section>
 <section class="look-section" id="the-look"><div class="page-width"><div class="section-heading"><div><p class="eyebrow">ONE SONG. DIFFERENT STAGES.</p><h2>Let the words lead.</h2></div><p>Three layouts from the actual video renderer.<br>Watch how your lyrics can move.</p></div><div class="layout-tabs" role="group" aria-label="Layout preview"><button type="button" data-demo="apple" aria-pressed="true">01 · Portrait scroll</button><button type="button" data-demo="karaoke" aria-pressed="false">02 · Dual-line karaoke</button><button type="button" data-demo="poster" aria-pressed="false">03 · Kinetic poster</button></div><div class="demo-shell" data-mode="apple"><div class="demo-stage"><div class="live-preview demo-canvas" data-preview-mode="apple" role="img" aria-label="Live lyric video sample"><p class="preview-loading">Loading studio preview…</p></div><p class="demo-label">PORTRAIT SCROLL · 9:16</p></div><div class="demo-notes"><span class="eyebrow">THE SAME ENGINE AS YOUR VIDEO</span><h3 id="demo-title">Scrolling lyrics, word by word.</h3><p id="demo-description">Portrait lyrics move around the active line, with softened edges and a highlight that follows each word’s timing.</p><p class="fine">Live output from the studio’s video component. Original sample text and synthetic word timings; silent demonstration, not an automatic alignment accuracy test.</p><button class="text-link" id="demo-replay" type="button">Play sample <span aria-hidden="true">▷</span></button><p id="demo-playback-status" class="fine" role="status" aria-live="polite">Paused sample · no audio</p><a class="text-link" href="/app">Try free, no card required <span aria-hidden="true">↗</span></a></div></div></div></section>
 {spec_table('TECHNICAL SPECIFICATIONS', 'Built for accurate lyric timing and clean exports.', home_specs())}
 {related_guides('/')}
 <section class="faq page-width" id="faq"><p class="eyebrow">BEFORE YOU PRESS PLAY</p><h2>Questions, answered plainly.</h2>{support_line()}{faq(shared_product_faq())}</section>
-<section class="bottom-cta page-width"><p class="eyebrow">YOU MADE THE MUSIC. NOW MAKE IT SEEN.</p><h2>A new stage<br>for your next song.</h2><div class="actions"><a class="button primary" href="/app">Try free, no card required <span aria-hidden="true">↗</span></a><a class="text-link" href="/pricing">See pricing ↗</a></div><p class="fine">{facts["free"]} free credits, {facts["free_songs"]}. No card required.</p></section>'''
+<section class="bottom-cta page-width"><p class="eyebrow">YOU MADE THE MUSIC. NOW MAKE IT SEEN.</p><h2>A new stage<br>for your next song.</h2><div class="actions"><a class="button primary" href="/app">Try free, no card required <span aria-hidden="true">↗</span></a><a class="text-link" href="/pricing">See pricing ↗</a></div><p class="fine">{facts["free"]} free credits after email verification or Google sign-in, {facts["free_songs"]}. No card required.</p></section>'''
 
 
 def landing_page(
@@ -409,7 +430,7 @@ def landing_page(
         for index, (heading, body) in enumerate(steps, 1)
     )
     faq_items = list(extra_faq) + shared_product_faq()
-    return f'''<section class="hero page-width"><div class="hero-copy"><p class="eyebrow"><span class="live-dot"></span> {eyebrow}</p><h1>{title_html}</h1><p class="lead">{lead}</p><div class="actions"><a class="button primary" href="/app">Try free, no card required <span aria-hidden="true">↗</span></a><a class="text-link" href="#how-it-works">How it works <span aria-hidden="true">↓</span></a></div><p class="fine">{facts["free"]} free credits, {facts["free_songs"]}. No card required. <a href="/contact">Contact support</a></p></div>
+    return f'''<section class="hero page-width"><div class="hero-copy"><p class="eyebrow"><span class="live-dot"></span> {eyebrow}</p><h1>{title_html}</h1><p class="lead">{lead}</p><div class="actions"><a class="button primary" href="/app">Try free, no card required <span aria-hidden="true">↗</span></a><a class="text-link" href="#how-it-works">How it works <span aria-hidden="true">↓</span></a></div><p class="fine">{facts["free"]} free credits after email verification or Google sign-in, {facts["free_songs"]}. No card required. <a href="/contact">Contact support</a></p></div>
 {hero_media(preview_mode, preview_ratio)}</section>
 {answer_box('QUICK SUMMARY', answer_heading, answer_summary)}
 <section class="workflow page-width" id="how-it-works"><div class="section-title"><p class="eyebrow">THREE STEPS</p><h2>From the song<br>to an MP4.</h2></div><div class="steps">{step_html}</div></section>
@@ -423,15 +444,15 @@ def pricing_page():
     facts = plain_credit_facts()
     billing_faq = [
         ('What does one credit buy?', f'A credit is a usage unit, not a second of video and not cash. Aligning one song is {facts["alignment"]} credits, including vocal separation and word-level timing. Unlocking browser video exports for that song is {facts["export"]} credits. Together that is {facts["song"]} credits, {facts["per_song"]} on the Creator plan (${facts["creator_price"]} for {facts["creator_credits"]} credits). Further browser exports of an unlocked song are 0 credits. Cloud server rendering, when you choose it, uses compute credits.'),
-        ('How do credit reservations and expiry work?', shared_product_faq()[5][1]),
-        ('Can I buy credits without a subscription?', 'Credit purchases are currently available only with a monthly subscription. The starting {0} credits do not require a card.'.format(facts['free'])),
+        ('How do credit reservations and expiry work?', faq_answer(shared_product_faq(), 'How do credit reservations and expiry work?')),
+        ('Can I buy credits without a subscription?', 'Credit purchases are currently available only with a monthly subscription. The starting {0} credits are issued only after email verification, or with Google sign-in, and do not require a card.'.format(facts['free'])),
         ('Can I cancel my subscription?', 'Yes. Sign in, open Quota & Credits, and choose Cancel renewal to use the secure billing portal. Cancellation and refunds are different: see our <a href="/refunds">refund policy</a> for payment assistance.'),
         ('What happens if an export fails?', 'The application releases the reservation for a failed job. Monthly credits that have already expired cannot be converted into permanent credits. If a completed file is missing or unusable, <a href="/contact">contact support</a>.'),
-        ('Do I need to own the music?', shared_product_faq()[0][1]),
+        ('Do I need to own the music?', faq_answer(shared_product_faq(), 'Do I need to own the music?')),
         ('How do I pay?', 'Sign in to the studio and select a package in Quota & Credits. When purchases are enabled, checkout is hosted by the secure payment provider identified before you pay. The final total, applicable taxes and supported payment methods are shown there.'),
         ('Do the previews match exported videos?', 'The public pages use the same video component and layout code as Motion Studio and its exports. They show original sample lyrics with synthetic timings, without audio. Your own song, timing, palette and design settings determine your result.'),
     ]
-    return f'''<section class="pricing-hero page-width"><p class="eyebrow">YOUR MUSIC. YOUR PACE.</p><h1>Small release?<br><em>Big plans?</em></h1><p class="lead">A song is {facts["song"]} credits: {facts["alignment"]} to align the lyrics and separate the vocal, {facts["export"]} to unlock browser exports. On Creator that is {facts["per_song"]}. New accounts get {facts["free"]} free credits, {facts["free_songs"]}, and no card is required.</p><div class="actions"><a class="button primary" href="/app">Try free, no card required <span aria-hidden="true">↗</span></a><a class="text-link" href="#faq">Credit rules <span aria-hidden="true">↓</span></a></div></section><section class="price-grid page-width" aria-label="Monthly subscription plans">{pricing_cards()}</section>
+    return f'''<section class="pricing-hero page-width"><p class="eyebrow">YOUR MUSIC. YOUR PACE.</p><h1>Small release?<br><em>Big plans?</em></h1><p class="lead">A song is {facts["song"]} credits: {facts["alignment"]} to align the lyrics and separate the vocal, {facts["export"]} to unlock browser exports. On Creator that is {facts["per_song"]}. New accounts get {facts["free"]} free credits after email verification or Google sign-in, {facts["free_songs"]}, and no card is required.</p><div class="actions"><a class="button primary" href="/app">Try free, no card required <span aria-hidden="true">↗</span></a><a class="text-link" href="#faq">Credit rules <span aria-hidden="true">↓</span></a></div></section><section class="price-grid page-width" aria-label="Monthly subscription plans">{pricing_cards()}</section>
 <section class="pricing-notes page-width"><h2>About {about_dollars((creator_plan()["price_cents"] / 100) / (creator_plan()["credits"] / facts["song"]))} a song.</h2><div><p>Every song uses two steps: <strong>{facts["alignment"]} credits for lyric timing and vocal separation</strong>, then <strong>{facts["export"]} credits to unlock video exports</strong> for that song. Once unlocked, further <strong>browser exports</strong> of that song (16:9, 9:16, other layouts, and clips) are <strong>0 credits</strong>. Cloud server rendering, when you select it, uses compute credits.</p><p>Creator is {facts["creator_credits"]} credits, {facts["creator_songs"]} songs, <strong>{facts["per_song"]}</strong>. Pro and Studio buy more credits for the same editor. The studio shows the quote again before a paid task.</p><p class="fine">Reservation, settlement, and expiry rules are in the FAQ below. A subscription does not grant rights to third-party music.</p>{support_line()}</div></section>
 <section class="faq page-width" id="faq"><p class="eyebrow">BEFORE YOU PRESS PLAY</p><h2>A few useful answers.</h2>{faq(billing_faq)}</section><section class="compact-cta page-width"><h2>Ready to find your flow?</h2><a class="button primary" href="/app">Try free, no card required ↗</a></section>'''
 
@@ -478,7 +499,7 @@ Fovea Studio (https://fovea.si) separates vocals, aligns lyrics to audio at the 
 - **Short-Form Music Promoters**: Export 9:16 clips framed for social feeds alongside 16:9 widescreen videos from a single alignment.
 
 ## Pricing & Credits
-- **Free Trial**: {facts['free']} free permanent credits upon sign-up and email confirmation (makes {facts['free_songs']}). No credit card required.
+- **Free Trial**: {facts['free']} free permanent credits upon sign-up and email verification, or with Google sign-in (makes {facts['free_songs']}). No credit card required.
 {plan_section}
 - **Per-Song Cost**: {facts['song']} credits per song — {facts['alignment']} credits for audio-to-lyric alignment (including vocal separation), and {facts['export']} credits for motion video browser exports of that song (subsequent browser exports in any layout or ratio are 0 credits).
 
@@ -506,24 +527,24 @@ def build():
     home_faq = shared_product_faq()
     (FRONTEND / 'index.html').write_text(shell(
         'Word-level lyric alignment & lyric video maker',
-        f'Upload your track and lyrics, or paste a public song link. Separate vocals, align each word automatically, edit word timing, and export a 16:9 or 9:16 MP4. {facts["free"]} free credits, {facts["free_songs"]}, no card required.',
+        f'Upload your track and lyrics, or paste a public song link. Separate vocals, align each word automatically, edit word timing, and export a 16:9 or 9:16 MP4. {facts["free"]} free credits after email verification or Google sign-in, {facts["free_songs"]}, no card required.',
         home_page(),
         extra_json_ld=[faq_json_ld(home_faq)],
     ))
 
     (FRONTEND / 'pricing.html').write_text(shell(
         'Pricing',
-        f'Monthly plans for lyric alignment and lyric videos. A song is {facts["song"]} credits, {facts["per_song"]} on Creator. {facts["free"]} free credits cover {facts["free_songs"]}, no card required.',
+        f'Monthly plans for lyric alignment and lyric videos. A song is {facts["song"]} credits, {facts["per_song"]} on Creator. {facts["free"]} free credits after email verification or Google sign-in cover {facts["free_songs"]}, no card required.',
         pricing_page(),
         page='pricing',
         extra_json_ld=[
             faq_json_ld([
                 ('What does one credit buy?', f'A credit is a usage unit, not a second of video and not cash. Aligning one song is {facts["alignment"]} credits, including vocal separation and word-level timing. Unlocking browser video exports for that song is {facts["export"]} credits. Together that is {facts["song"]} credits, {facts["per_song"]} on the Creator plan (${facts["creator_price"]} for {facts["creator_credits"]} credits). Further browser exports of an unlocked song are 0 credits. Cloud server rendering, when you choose it, uses compute credits.'),
-                ('How do credit reservations and expiry work?', shared_product_faq()[5][1]),
-                ('Can I buy credits without a subscription?', f'Credit purchases are currently available only with a monthly subscription. The starting {facts["free"]} credits do not require a card.'),
+                ('How do credit reservations and expiry work?', faq_answer(shared_product_faq(), 'How do credit reservations and expiry work?')),
+                ('Can I buy credits without a subscription?', f'Credit purchases are currently available only with a monthly subscription. The starting {facts["free"]} credits are issued only after email verification, or with Google sign-in, and do not require a card.'),
                 ('Can I cancel my subscription?', 'Yes. Sign in, open Quota & Credits, and choose Cancel renewal to use the secure billing portal. Cancellation and refunds are different: see our refund policy for payment assistance.'),
                 ('What happens if an export fails?', 'The application releases the reservation for a failed job. Monthly credits that have already expired cannot be converted into permanent credits. If a completed file is missing or unusable, contact support.'),
-                ('Do I need to own the music?', shared_product_faq()[0][1]),
+                ('Do I need to own the music?', faq_answer(shared_product_faq(), 'Do I need to own the music?')),
             ]),
             breadcrumb_json_ld('Pricing', f'{CANONICAL_ORIGIN}/pricing'),
         ],
