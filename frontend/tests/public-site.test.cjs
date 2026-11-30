@@ -120,6 +120,42 @@ test('marketing pages on www and mv redirect to fovea.si while app pages stay on
   assert.deepEqual(routeWithHost('https://fovea.si/pricing'), []);
 });
 
+test('new lyric landing pages keep How it works and FAQ on the current page', () => {
+  function nav(name) {
+    const html = fs.readFileSync(path.join(root, name + '.html'), 'utf8');
+    return html.split('<nav aria-label="Main navigation">')[1].split('</nav>')[0];
+  }
+  const home = nav('index');
+  assert.match(home, /<a href="\/#how-it-works">How it works<\/a>/);
+  assert.match(home, /<a href="\/#faq">FAQ<\/a>/);
+  for (const name of ['pricing', 'karaoke', 'contact', 'terms', 'privacy', 'refunds']) {
+    const links = nav(name);
+    assert.match(links, /href="\/#how-it-works"/, `${name} how-it-works`);
+    assert.match(links, /href="\/#faq"/, `${name} faq`);
+  }
+  for (const name of ['lyric-alignment', 'lrc-to-video', 'vertical-lyric-video', 'multilingual-lyric-sync']) {
+    const links = nav(name);
+    assert.match(links, /<a href="#how-it-works">How it works<\/a>/, name);
+    assert.match(links, /<a href="#faq">FAQ<\/a>/, name);
+    assert.doesNotMatch(links, /href="\/#(?:how-it-works|faq)"/, name);
+  }
+});
+
+test('public credit copy requires email verification and pricing FAQs are chosen by title', () => {
+  const source = fs.readFileSync(path.join(root, '../scripts/build_marketing.py'), 'utf8');
+  assert.doesNotMatch(source, /shared_product_faq\(\)\[/);
+  assert.match(source, /faq_answer\(shared_product_faq\(\), 'How do credit reservations and expiry work\?'\)/);
+  assert.match(source, /faq_answer\(shared_product_faq\(\), 'Do I need to own the music\?'\)/);
+  for (const name of ['index', 'pricing', 'karaoke', 'lyric-alignment', 'lrc-to-video', 'vertical-lyric-video', 'multilingual-lyric-sync']) {
+    const html = fs.readFileSync(path.join(root, name + '.html'), 'utf8');
+    assert.match(html, /email verification/i, name);
+    assert.doesNotMatch(html, /permanent credits once, with no card/, name);
+  }
+  const llms = fs.readFileSync(path.join(root, 'llms.txt'), 'utf8');
+  assert.match(llms, /upon sign-up and email verification, or with Google sign-in/);
+  assert.match(llms, /60 free permanent credits/);
+});
+
 test('llms.txt and sitemap.xml define standard SEO assets on fovea.si', () => {
   const llms = fs.readFileSync(path.join(root, 'llms.txt'), 'utf8');
   assert.match(llms, /# Fovea Studio/);
