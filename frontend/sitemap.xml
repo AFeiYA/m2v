@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://fovea.si/</loc></url>
-  <url><loc>https://fovea.si/pricing</loc></url>
+  <url><loc>https://fovea.si/lyric-alignment</loc></url>
+  <url><loc>https://fovea.si/lrc-to-video</loc></url>
   <url><loc>https://fovea.si/karaoke</loc></url>
+  <url><loc>https://fovea.si/vertical-lyric-video</loc></url>
+  <url><loc>https://fovea.si/multilingual-lyric-sync</loc></url>
+  <url><loc>https://fovea.si/pricing</loc></url>
   <url><loc>https://fovea.si/contact</loc></url>
   <url><loc>https://fovea.si/terms</loc></url>
   <url><loc>https://fovea.si/privacy</loc></url>

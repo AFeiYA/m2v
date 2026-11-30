@@ -19,7 +19,10 @@ def frontend(tmp_path, monkeypatch):
         (Path(__file__).resolve().parents[1] / "frontend/_redirects").read_text()
     )
     (source / "index.html").write_text("public home")
-    for name in ("app", "pricing", "contact", "terms", "privacy", "refunds", "karaoke"):
+    for name in (
+        "app", "pricing", "contact", "terms", "privacy", "refunds", "karaoke",
+        "lyric-alignment", "lrc-to-video", "vertical-lyric-video", "multilingual-lyric-sync",
+    ):
         (source / f"{name}.html").write_text(f"page:{name}")
     (source / "404.html").write_text("not found")
     for name in ("lyric-editor", "gallery", "storyboard", "motion-studio", "motion-lab", "rhythm-studio"):
@@ -43,6 +46,10 @@ def test_pages_staging_materializes_canonical_pages(frontend, tmp_path):
     assert (destination / "app.html").read_text() == "page:app"
     assert (destination / "pricing.html").read_text() == "page:pricing"
     assert (destination / "karaoke.html").read_text() == "page:karaoke"
+    assert (destination / "lyric-alignment.html").read_text() == "page:lyric-alignment"
+    assert (destination / "lrc-to-video.html").read_text() == "page:lrc-to-video"
+    assert (destination / "vertical-lyric-video.html").read_text() == "page:vertical-lyric-video"
+    assert (destination / "multilingual-lyric-sync.html").read_text() == "page:multilingual-lyric-sync"
 
 
 @pytest.mark.parametrize("route", [

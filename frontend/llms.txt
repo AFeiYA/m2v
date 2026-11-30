@@ -1,31 +1,38 @@
 # Fovea Studio
 
-> Lyric video maker and animated typography studio. Bring your song and lyrics.
+> Word-level lyric alignment studio and animated lyric video maker. Bring your song and lyrics.
 
-Fovea Studio (https://fovea.si) turns a song and lyrics into a release-ready lyric video and animated typography. Musicians and songwriters can make word-synced visuals for YouTube, TikTok, Instagram Reels, and X without manual keyframing or video editing software.
+Fovea Studio (https://fovea.si) separates vocals, aligns lyrics to audio at the word level, lets creators inspect and drag word timing boundaries on an interactive timeline, and exports synchronized MP4 lyric videos in 16:9 or 9:16.
 
-## What is Fovea Studio?
-Fovea Studio is a browser-based creative suite that converts audio tracks and lyrics into dynamic music videos:
-- **Kinetic Posters**: Multi-line typography compositions with entrance and beat-reactive animations.
-- **Apple Music-Style Scrolling Lyrics**: Fluid portrait lyrics with focus blur, ambient glow, and word-by-word active highlights.
-- **Dual-Line Karaoke (KTV)**: Television-style alternating subtitles with smooth sweep timing.
-- **Motion director**: Analyzes musical cadence, tempo, and mood to suggest cohesive typography layouts and color palettes.
-- **Hardware-Accelerated WebCodecs Export**: Fast 1080p MP4 exports directly in modern browsers, as well as cloud rendering.
+## Core Lyric Alignment & Video Capabilities
+- **Vocal Separation & Word-Level Alignment**: Isolates vocals before aligning each word to the singing track (or skips separation for clean vocal stems).
+- **Interactive Word-Boundary Timeline Editor**: Audition synced playback and drag individual sentence or word boundaries without re-entering lyrics.
+- **Timing Anomaly Review**: Automatically flags overlapping timestamps, inverted intervals, short compressed words, long intra-line gaps, and stretched tail words for quick manual review.
+- **Multilingual Alignment**: Supports auto-detect as well as explicit English, Chinese, Japanese, and Korean lyric alignment.
+- **Input Formats**: Upload MP3, WAV, or FLAC audio (up to 50 MB) or paste a public song link; paste plain text or upload TXT or LRC lyric files.
+- **9:16 Portrait Scroll & Social Safe Areas**: Fluid portrait scrolling lyrics framed inside verified 9:16 safe bounds (14%–76% vertical, 8%–86% horizontal) so platform overlays do not cover words.
+- **Dual-Line Karaoke (KTV) & Kinetic Posters**: Alternating 16:9 karaoke sweeps and animated multi-line typography layouts driven by the same edited word timings.
+- **Sentence-Snapped Excerpts & MP4 Export**: Select full songs or chorus/verse clips snapped to sentence boundaries, then export 720p fast drafts or 1080p HD MP4s directly in modern browsers via WebCodecs (with cloud rendering fallback).
 
-## Who is it for?
-- **Anyone with a song and lyrics**: Turn your track and lyrics into visuals for social platforms.
-- **Musicians and Producers**: Release lyric videos, teaser clips, and visualizers with zero video editing experience.
-- **Content Creators and Labels**: Bulk-create vertical (9:16) and widescreen (16:9) music clips.
+## Who Is It For
+- **Independent Musicians & Songwriters**: Turn finished tracks and lyrics into release-ready lyric videos without manual keyframing.
+- **Karaoke & Multilingual Creators**: Sync English, Chinese, Japanese, and Korean songs with clean vocal separation and editable word highlights.
+- **Short-Form Music Promoters**: Export 9:16 clips framed for social feeds alongside 16:9 widescreen videos from a single alignment.
 
 ## Pricing & Credits
-- **Free Trial**: 60 free permanent credits upon sign-up and email confirmation (makes about 2 complete lyric videos). No credit card required.
-- **Creator Plan**: $9.99/month for 300 monthly credits (about 10 songs, ~$1 per completed song).
+- **Free Trial**: 60 free permanent credits upon sign-up and email confirmation (makes about 2 songs). No credit card required.
+- **Creator Plan**: $9.99/month for 300 monthly credits (10 songs (~$1 per song)).
 - **Pro Plan**: $19.99/month for 800 monthly credits (about 26 songs).
-- **Per-Song Cost**: 30 credits per song — 20 credits for audio-to-lyric timing alignment (including vocal separation), and 10 credits for motion video rendering.
+- **Studio Plan**: $29.99/month for 1,500 monthly credits (50 songs).
+- **Per-Song Cost**: 30 credits per song — 20 credits for audio-to-lyric alignment (including vocal separation), and 10 credits for motion video browser exports of that song (subsequent browser exports in any layout or ratio are 0 credits).
 
 ## Key Links
 - [Home](https://fovea.si/)
-- [Karaoke Videos](https://fovea.si/karaoke)
+- [Word-Level Lyric Alignment & Editor](https://fovea.si/lyric-alignment)
+- [LRC to MP4 Lyric Video Maker](https://fovea.si/lrc-to-video)
+- [Karaoke Lyric Video Maker](https://fovea.si/karaoke)
+- [9:16 Vertical Lyric Video Maker](https://fovea.si/vertical-lyric-video)
+- [Multilingual EN/ZH/JA/KO Lyric Sync](https://fovea.si/multilingual-lyric-sync)
 - [Pricing & Plans](https://fovea.si/pricing)
 - [Web Workspace / Studio](https://fovea.si/app)
 - [Contact & Support](https://fovea.si/contact)

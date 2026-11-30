@@ -2464,6 +2464,10 @@ if _FRONTEND_DIR.exists():
 @app.get("/refunds", response_class=HTMLResponse)
 @app.get("/contact", response_class=HTMLResponse)
 @app.get("/karaoke", response_class=HTMLResponse)
+@app.get("/lyric-alignment", response_class=HTMLResponse)
+@app.get("/lrc-to-video", response_class=HTMLResponse)
+@app.get("/vertical-lyric-video", response_class=HTMLResponse)
+@app.get("/multilingual-lyric-sync", response_class=HTMLResponse)
 @app.get("/app", response_class=HTMLResponse)
 def public_page(request: Request):
     if request.url.path == "/" and ("song" in request.query_params or "task_id" in request.query_params):

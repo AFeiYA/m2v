@@ -1228,6 +1228,10 @@ if frontend_dir.exists():
     @app.get("/refunds", tags=["Frontend"])
     @app.get("/contact", tags=["Frontend"])
     @app.get("/karaoke", tags=["Frontend"])
+    @app.get("/lyric-alignment", tags=["Frontend"])
+    @app.get("/lrc-to-video", tags=["Frontend"])
+    @app.get("/vertical-lyric-video", tags=["Frontend"])
+    @app.get("/multilingual-lyric-sync", tags=["Frontend"])
     @app.get("/app", tags=["Frontend"])
     async def serve_public_page(request: Request):
         name = request.url.path.strip("/") or "index"
