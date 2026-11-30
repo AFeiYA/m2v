@@ -32,6 +32,14 @@ test('Cloudflare Pages middleware redirects marketing pages on www and mv to fov
   assert.equal(res3.status, 301);
   assert.equal(res3.headers.get('location'), 'https://fovea.si/karaoke');
 
+  // Test 3b: mv.fovea.si/lyric-alignment -> 301 to fovea.si/lyric-alignment
+  const res3b = await onRequest({
+    request: { url: 'https://mv.fovea.si/lyric-alignment' },
+    next: async () => { nextCalled = true; return new Response('next'); }
+  });
+  assert.equal(res3b.status, 301);
+  assert.equal(res3b.headers.get('location'), 'https://fovea.si/lyric-alignment');
+
   // Test 4: mv.fovea.si/app -> stays on mv, calls next()
   nextCalled = false;
   const res4 = await onRequest({

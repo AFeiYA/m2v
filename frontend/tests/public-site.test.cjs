@@ -25,7 +25,7 @@ function assertPublicLinks(name, html){
  }
 }
 test('public pages are readable without auth and have valid internal links',()=>{
- for(const name of ['index','pricing','terms','privacy','refunds','contact','karaoke']){
+ for(const name of ['index','pricing','terms','privacy','refunds','contact','karaoke','lyric-alignment','lrc-to-video','vertical-lyric-video','multilingual-lyric-sync']){
   const html=fs.readFileSync(path.join(root,name+'.html'),'utf8');
   assert.match(html,/<html lang="en">/);
   assert.doesNotMatch(html,/suno-lyric-video|href="\/zh"/);
@@ -35,6 +35,15 @@ test('public pages are readable without auth and have valid internal links',()=>
   assert.match(html,/property="og:image" content="https:\/\/fovea\.si\/og-image\.png"/);
   assert.match(html,/name="twitter:card" content="summary_large_image"/);
   assertPublicLinks(name, html);
+ }
+ for(const name of ['index','pricing','karaoke','lyric-alignment','lrc-to-video','vertical-lyric-video','multilingual-lyric-sync']){
+  const html=fs.readFileSync(path.join(root,name+'.html'),'utf8');
+  assert.match(html,/"@type": "FAQPage"/, `${name}: missing FAQPage JSON-LD`);
+ }
+ for(const name of ['karaoke','lyric-alignment','lrc-to-video','vertical-lyric-video','multilingual-lyric-sync']){
+  const html=fs.readFileSync(path.join(root,name+'.html'),'utf8');
+  assert.match(html,/"@type": "HowTo"/, `${name}: missing HowTo JSON-LD`);
+  assert.match(html,/"@type": "BreadcrumbList"/, `${name}: missing BreadcrumbList JSON-LD`);
  }
  assert.equal(fs.existsSync(path.join(root,'zh.html')), false);
  assert.equal(fs.existsSync(path.join(root,'suno-lyric-video.html')), false);
@@ -46,7 +55,8 @@ test('public pages are readable without auth and have valid internal links',()=>
  assert.doesNotMatch(appHtml.slice(0, 1500), /Suno/i);
  const home=fs.readFileSync(path.join(root,'index.html'),'utf8');
  assert.match(home,/type="application\/ld\+json"/);
- assert.match(home,/"name": "fovea\.si"/);
+ assert.match(home,/"name": "Fovea Studio"/);
+ assert.match(home,/"alternateName": "fovea\.si"/);
  assert.match(home,/"url": "https:\/\/fovea\.si"/);
  assert.match(home,/"price": "9\.99"/);
  assert.match(home,/"price": "19\.99"/);
@@ -115,20 +125,31 @@ test('llms.txt and sitemap.xml define standard SEO assets on fovea.si', () => {
   assert.match(llms, /# Fovea Studio/);
   assert.doesNotMatch(llms, /suno/i);
   assert.match(llms, /your song and lyrics/);
-  assert.doesNotMatch(llms, /AI songs|AI music|AI-generated/i);
+  assert.doesNotMatch(llms, /AI songs|AI music|AI-generated|\bAI\b/i);
   assert.match(llms, /60 free permanent credits/);
   assert.match(llms, /\$9\.99\/month/);
   assert.match(llms, /\$19\.99\/month/);
+  assert.match(llms, /\$29\.99\/month/);
   assert.match(llms, /20 credits for audio-to-lyric/);
   assert.match(llms, /10 credits for motion video/);
+  assert.match(llms, /English, Chinese, Japanese, and Korean/);
+  assert.match(llms, /LRC/);
+  assert.match(llms, /https:\/\/fovea\.si\/lyric-alignment/);
+  assert.match(llms, /https:\/\/fovea\.si\/lrc-to-video/);
+  assert.match(llms, /https:\/\/fovea\.si\/vertical-lyric-video/);
+  assert.match(llms, /https:\/\/fovea\.si\/multilingual-lyric-sync/);
   assert.doesNotMatch(llms, /Udio/);
   assert.doesNotMatch(llms, /4K/);
   assert.match(llms, /https:\/\/fovea\.si/);
 
   const sitemap = fs.readFileSync(path.join(root, 'sitemap.xml'), 'utf8');
   assert.match(sitemap, /<loc>https:\/\/fovea\.si\/<\/loc>/);
-  assert.match(sitemap, /<loc>https:\/\/fovea\.si\/pricing<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/fovea\.si\/lyric-alignment<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/fovea\.si\/lrc-to-video<\/loc>/);
   assert.match(sitemap, /<loc>https:\/\/fovea\.si\/karaoke<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/fovea\.si\/vertical-lyric-video<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/fovea\.si\/multilingual-lyric-sync<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/fovea\.si\/pricing<\/loc>/);
   assert.doesNotMatch(sitemap, /mv\.fovea\.si/);
 
   const robots = fs.readFileSync(path.join(root, 'robots.txt'), 'utf8');
