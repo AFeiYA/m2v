@@ -40,7 +40,7 @@ test('palette choices have English defaults and bilingual labels on both Studio 
     for (const id of ['preset','cue-palette']) {
       const select=html.match(new RegExp(`<select id="${id}"[^>]*>([\\s\\S]*?)</select>`))[1];
       const options=[...select.matchAll(/<option value="([^"]+)" data-i18n="([^"]+)">([^<]+)<\/option>/g)];
-      assert.equal(options.length,8);
+      assert.equal(options.length,9);
       for (const [,value,key,label] of options) {
         assert.ok(value);assert.equal(/[\u3400-\u9fff]/.test(label),false);
         assert.equal(setup('en').window.t(key),label);

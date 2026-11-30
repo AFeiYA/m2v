@@ -228,7 +228,8 @@ def test_video_options_phase2b_snapping_and_resolution():
 def test_lyric_options_include_phase2b_curated_themes_and_resolutions():
     opts = get_lyric_video_options()
     assert "curated_themes" in opts
-    assert len(opts["curated_themes"]) == 5
+    assert len(opts["curated_themes"]) == 7
+    assert "christmas_special" in [t["id"] for t in opts["curated_themes"]]
     assert "resolutions" in opts
     res_ids = [r["id"] for r in opts["resolutions"]]
     assert "1080p" in res_ids

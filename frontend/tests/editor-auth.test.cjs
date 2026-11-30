@@ -12,7 +12,7 @@ function setup({provider = 'firebase', user = true, fail = false} = {}) {
       loginWithGoogle: async () => {values.set('m2v_token', 'google-B'); return {};},
     }},
     localStorage: {getItem: k => values.get(k) || null, setItem: (k,v) => values.set(k,v), removeItem: k => values.delete(k)},
-    firebase: {auth: () => ({currentUser: user ? {getIdToken: async () => {
+    firebase: {apps: [{}], auth: () => ({currentUser: user ? {getIdToken: async () => {
       if (fail) throw Error('refresh failed');
       return 'fresh-B';
     }} : null})},

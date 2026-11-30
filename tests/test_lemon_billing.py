@@ -55,6 +55,7 @@ def billing(sandbox,monkeypatch):
     monkeypatch.setattr(provider,'request',request)
     sandbox.clock=datetime(2026,10,19,12,tzinfo=timezone.utc)
     monkeypatch.setattr(credit_lots,'now',lambda:sandbox.clock)
+    monkeypatch.setattr(payments,'now',lambda:sandbox.clock)
     sandbox.remote=remote;sandbox.calls=calls;sandbox.settings=settings
     return sandbox
 
