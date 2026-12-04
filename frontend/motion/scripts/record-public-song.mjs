@@ -100,8 +100,14 @@ async function record() {
         {env, timeout: 5000});
       const wav = (await readFile(tone)).toString("base64");
       await context.route(songUrl, (route) => route.fulfill({contentType: "text/html", body: `
+        <button aria-label="Play" style="opacity:0"></button>
         <button onclick="document.querySelector('audio').play()">Play</button>
         <audio preload="auto" src="data:audio/wav;base64,${wav}"></audio>
+        <dialog aria-labelledby="invitation">
+          <h1 id="invitation">Join Test Artist on Suno</h1>
+          <button onclick="this.closest('dialog').close()">Close</button>
+        </dialog>
+        <script>document.querySelector('dialog').showModal()</script>
       `}));
     }
     const page = await context.newPage();
@@ -138,9 +144,20 @@ async function record() {
     } catch {
       fail("page");
     }
-    const play = page.getByRole("button", {name: /^Play(?: track| song)?$/i}).filter({visible: true}).first();
+    const playButtons = page.getByRole("button", {name: /^Play(?: track| song)?$/i}).filter({visible: true});
+    const inviteClose = page.getByRole("dialog").filter({
+      has: page.getByRole("heading", {name: /^Join .+ on Suno$/i}),
+    }).getByRole("button", {name: "Close", exact: true});
+    async function closeOptionalInvite() {
+      if (await inviteClose.isVisible()) await inviteClose.click({timeout: 3000});
+    }
     try {
-      await play.waitFor({state: "visible", timeout: 12000});
+      await Promise.race([
+        playButtons.first().waitFor({state: "visible", timeout: 12000}),
+        inviteClose.waitFor({state: "visible", timeout: 12000}),
+      ]);
+      await closeOptionalInvite();
+      await playButtons.first().waitFor({state: "visible", timeout: 5000});
     } catch {
       fail("play");
     }
@@ -158,6 +175,9 @@ async function record() {
     ]);
     if (!started) fail("runtime");
     try {
+      await closeOptionalInvite();
+      const labeled = playButtons.filter({hasText: /^\s*Play\s*$/i});
+      const play = (await labeled.count() ? labeled : playButtons).first();
       await page.evaluate(() => window.foveaArmPlayback());
       await play.click({timeout: 5000});
     } catch {

@@ -46,3 +46,34 @@ def test_public_metadata_does_not_require_media_url(monkeypatch):
     assert song.id == SONG.rsplit("/", 1)[-1]
     assert song.audio_url == song.video_url == ""
     session.get.assert_called_once_with(SONG, allow_redirects=False, stream=True, timeout=(5, 10))
+
+
+def test_link_only_song_accepts_anonymous_share_redirect(monkeypatch):
+    session = MagicMock()
+    session.__enter__.return_value = session
+    redirect = MagicMock(is_redirect=True, headers={"Location": f"{SONG}?sh=share-id"})
+    page = MagicMock(is_redirect=False, status_code=200)
+    page.iter_content.return_value = [b"<html></html>"]
+    session.get.return_value.__enter__.side_effect = [redirect, page]
+    monkeypatch.setattr(recording.requests, "Session", lambda: session)
+    monkeypatch.setattr(recording, "_extract_clip_from_rsc", lambda _: {
+        "id": SONG.rsplit("/", 1)[-1], "title": "Link Only Song", "is_public": False,
+        "metadata": {"prompt": "A verse for alignment"},
+    })
+    song = recording.fetch_public_song("https://suno.com/s/share-id")
+    assert song.title == "Link Only Song"
+    assert song.is_public is False
+    assert song.lyrics == "A verse for alignment"
+    assert session.trust_env is False
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_song_unavailable_anonymously_still_rejected(monkeypatch, status):
+    session = MagicMock()
+    session.__enter__.return_value = session
+    response = session.get.return_value.__enter__.return_value
+    response.is_redirect = False
+    response.status_code = status
+    monkeypatch.setattr(recording.requests, "Session", lambda: session)
+    with pytest.raises(ValueError, match="opens without signing in"):
+        recording.fetch_public_song(SONG)

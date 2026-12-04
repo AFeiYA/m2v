@@ -732,7 +732,8 @@ function initUpload() {
   if (cloudRecording && sunoForm) {
     $("#cloud-recording-fields").hidden = false;
     $("#public-recording-consent").required = true;
-    sunoForm.querySelector(".suno-input-hint span").textContent = "Paste a public Suno song link to record and align it in the cloud.";
+    $("#input-suno-url").placeholder = "Paste a Suno share link";
+    sunoForm.querySelector(".suno-input-hint span").textContent = "Paste a Suno share link that plays without signing in. Link Only songs work too.";
     $("#btn-suno-submit").textContent = "Record & align";
   }
 

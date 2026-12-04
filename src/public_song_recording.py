@@ -60,7 +60,7 @@ def public_page_url(value: str) -> str:
 
 
 def fetch_public_song(value: str) -> SunoSong:
-    """Read public HTML without credentials, direct media URLs or external redirects."""
+    """Read a song page reachable without an account, including Link Only songs."""
     url = public_page_url(value)
     deadline = time.monotonic() + 15
     with requests.Session() as session:
@@ -70,11 +70,13 @@ def fetch_public_song(value: str) -> SunoSong:
                 if response.is_redirect:
                     url = public_page_url(urljoin(url, response.headers["Location"]))
                     continue
+                if response.status_code in (401, 403, 404):
+                    raise ValueError("Use a Suno share link that opens without signing in.")
                 if response.status_code != 200:
                     raise ValueError("This song page is not available to the staging server.")
                 match = SONG_PATH.fullmatch(urlsplit(url).path)
                 if not match:
-                    raise ValueError("This share link did not resolve to a public song page.")
+                    raise ValueError("This share link did not resolve to a Suno song page.")
                 body = bytearray()
                 for block in response.iter_content(65536):
                     if time.monotonic() > deadline:
@@ -91,8 +93,8 @@ def fetch_public_song(value: str) -> SunoSong:
     clip = _extract_clip_from_rsc(html) or {}
     if str(clip.get("id", "")).lower() != song_id:
         clip = {}
-    if clip.get("is_public") is False:
-        raise ValueError("Publish the song on Suno before recording it.")
+    # Suno's visibility flag governs discovery. The player still has to start
+    # without credentials before the recording can succeed.
     metadata = clip.get("metadata") or {}
     prompt = str(metadata.get("prompt") or "")
     og_title = re.search(r'<meta\s+property="og:title"\s+content="([^"]*)"', html, re.I)
@@ -105,6 +107,7 @@ def fetch_public_song(value: str) -> SunoSong:
         raw_prompt=prompt,
         tags="",
         duration=0.0,
+        is_public=clip.get("is_public") is not False,
         raw_clip=clip,
     )
 

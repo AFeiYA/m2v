@@ -37,9 +37,9 @@ alternative container build, not the Gradio Space's startup configuration.
 
 ## Public playback recording trial
 
-`staging.fovea.si/app` offers **Record & align** for authorized public Suno
-song and share URLs. If public lyrics are unavailable, paste them into the
-form. The recording worker runs Chromium and a private PulseAudio sink inside
+`staging.fovea.si/app` offers **Record & align** for authorized Suno song and
+share URLs that play without signing in, including Link Only tracks. If lyrics
+are unavailable, paste them into the form. The recording worker runs Chromium and a private PulseAudio sink inside
 the Gradio Space. No browser session or platform account credentials are used.
 The option is enabled on the staging Space only.
 
