@@ -1,0 +1,202 @@
+// Run in the staging worker. Capture only the sound produced by this browser.
+import {execFile, spawn} from "node:child_process";
+import {mkdtemp, readFile, rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {setTimeout as delay} from "node:timers/promises";
+import {promisify} from "node:util";
+import {chromium} from "playwright-core";
+
+const exec = promisify(execFile);
+const [songUrl, destination, executablePath, seconds, trial] = process.argv.slice(2);
+const limit = Number(seconds);
+const songPath = /^\/song\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+class RecordingError extends Error {}
+const fail = (code) => { throw new RecordingError(code); };
+
+function allowed(url) {
+  const target = new URL(url);
+  return target.protocol === "https:" && !target.port && !target.username && !target.password
+    && /(^|\.)suno\.(com|ai)$/.test(target.hostname);
+}
+
+function begin(command, args, env, stdio) {
+  const child = spawn(command, args, {env, stdio});
+  const done = new Promise((resolve) => {
+    child.once("error", () => resolve(-1));
+    child.once("exit", (code) => resolve(code ?? -1));
+  });
+  return {child, done};
+}
+
+async function stop(process) {
+  if (!process) return;
+  process.child.kill("SIGTERM");
+  if (await Promise.race([process.done, delay(1500, null)]) === null) {
+    process.child.kill("SIGKILL");
+  }
+}
+
+async function waitForAudioServer(env) {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    try {
+      await exec("pactl", ["info"], {env, timeout: 1000});
+      return;
+    } catch {
+      await delay(150);
+    }
+  }
+  fail("runtime");
+}
+
+async function checkRecording(path, expected, env) {
+  const {stdout} = await exec("ffprobe", [
+    "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path,
+  ], {env, timeout: 5000});
+  const actual = Number(stdout.trim());
+  if (!Number.isFinite(actual) || actual < expected - 0.5 || actual > expected + 18) fail("audio");
+  const {stderr} = await exec("ffmpeg", [
+    "-hide_banner", "-i", path, "-af", "volumedetect", "-f", "null", "-",
+  ], {env, timeout: 12000});
+  const level = Number(/max_volume:\s*(-?\d+(?:\.\d+)?) dB/.exec(stderr)?.[1]);
+  if (!Number.isFinite(level) || level < -55) fail("audio");
+}
+
+async function record() {
+  const target = new URL(songUrl);
+  if (target.origin !== "https://suno.com" || !songPath.test(target.pathname)
+      || target.search || target.hash || !Number.isInteger(limit) || limit > 480 || limit < 1) fail("page");
+
+  const home = await mkdtemp(join(tmpdir(), "m2v-audio-"));
+  const socket = join(home, "pulse.sock");
+  const env = {...process.env, HOME: home, XDG_CONFIG_HOME: home, XDG_RUNTIME_DIR: home,
+    PULSE_SERVER: `unix:${socket}`, PULSE_SINK: "fovea"};
+  let pulse, encoder, browser;
+  try {
+    pulse = begin("pulseaudio", [
+      "--daemonize=no", "--exit-idle-time=-1", "--use-pid-file=no", "-n",
+      "--load=module-null-sink sink_name=fovea rate=44100 channels=2",
+      `--load=module-native-protocol-unix socket=${socket}`,
+    ], env, "ignore");
+    await waitForAudioServer(env);
+    browser = await chromium.launch({
+      executablePath, env, timeout: 12000, headless: true,
+      ignoreDefaultArgs: ["--mute-audio"],
+      args: ["--disable-background-networking", "--disable-extensions",
+        "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE suno.com, EXCLUDE *.suno.com, EXCLUDE suno.ai, EXCLUDE *.suno.ai"],
+    });
+    const context = await browser.newContext({serviceWorkers: "block", acceptDownloads: false});
+    await context.route("**/*", (route) => {
+      const request = route.request();
+      return allowed(request.url()) && !["image", "font"].includes(request.resourceType())
+        ? route.continue() : route.abort();
+    });
+    await context.routeWebSocket(/.*/, (ws) => ws.close());
+    if (trial === "--test-tone") {
+      const tone = join(home, "tone.wav");
+      await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", tone],
+        {env, timeout: 5000});
+      const wav = (await readFile(tone)).toString("base64");
+      await context.route(songUrl, (route) => route.fulfill({contentType: "text/html", body: `
+        <button onclick="document.querySelector('audio').play()">Play</button>
+        <audio preload="auto" src="data:audio/wav;base64,${wav}"></audio>
+      `}));
+    }
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      // Keep the first player started by the public Play button. Stop at the end
+      // of this track even if the site automatically starts a different song.
+      let selected;
+      let source;
+      let ended = false;
+      let armed = false;
+      function observeStart(event) {
+        if (armed && !selected && event.target instanceof HTMLMediaElement) {
+          selected = event.target;
+          source = selected.currentSrc;
+          selected.addEventListener("ended", () => { ended = true; }, {once: true});
+        }
+      }
+      document.addEventListener("playing", observeStart, true);
+      // Some web players create an Audio element without mounting it in the DOM.
+      const originalPlay = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function (...args) {
+        if (armed && !selected) this.addEventListener("playing", observeStart, {once: true});
+        return Reflect.apply(originalPlay, this, args);
+      };
+      window.foveaArmPlayback = () => { armed = true; };
+      window.foveaPlayback = () => selected && ({
+        position: selected.currentTime, duration: selected.duration, ended,
+        replaced: selected.currentSrc !== source,
+      });
+    });
+    try {
+      const response = await page.goto(songUrl, {waitUntil: "domcontentloaded", timeout: 15000});
+      if (!response?.ok() || new URL(page.url()).pathname.toLowerCase() !== target.pathname.toLowerCase()) fail("page");
+    } catch {
+      fail("page");
+    }
+    const play = page.getByRole("button", {name: /^Play(?: track| song)?$/i}).filter({visible: true}).first();
+    try {
+      await play.waitFor({state: "visible", timeout: 12000});
+    } catch {
+      fail("play");
+    }
+
+    encoder = begin("ffmpeg", [
+      "-hide_banner", "-loglevel", "error", "-y",
+      "-f", "pulse", "-sample_rate", "44100", "-channels", "2", "-i", "fovea.monitor",
+      "-progress", "pipe:1", "-t", String(limit + 18), "-c:a", "libmp3lame", "-b:a", "256k", destination,
+    ], env, ["pipe", "pipe", "ignore"]);
+    encoder.child.stdin.on("error", () => {});
+    const started = await Promise.race([
+      new Promise((resolve) => encoder.child.stdout.on("data", (data) => {
+        if (data.toString().includes("out_time")) resolve(true);
+      })), encoder.done.then(() => false), delay(6000, false),
+    ]);
+    if (!started) fail("runtime");
+    try {
+      await page.evaluate(() => window.foveaArmPlayback());
+      await play.click({timeout: 5000});
+    } catch {
+      fail("play");
+    }
+
+    let lastPosition = 0;
+    let lastAdvance = Date.now();
+    let expected;
+    const deadline = Date.now() + (limit + 12) * 1000;
+    while (Date.now() < deadline) {
+      const state = await page.evaluate(() => window.foveaPlayback?.()).catch(() => null);
+      if (state?.duration > limit) fail("duration");
+      if (state?.position > lastPosition + 0.04) {
+        lastPosition = state.position;
+        lastAdvance = Date.now();
+      }
+      if (state?.ended && state.duration > 0 && lastPosition >= state.duration - 0.3) {
+        expected = state.duration;
+        break;
+      }
+      if (state?.replaced || encoder.child.exitCode !== null) fail("interrupted");
+      if (Date.now() - lastAdvance > 10000) fail(lastPosition ? "interrupted" : "play");
+      await delay(200);
+    }
+    if (!expected) fail("interrupted");
+    encoder.child.stdin.end("q\n");
+    if (await Promise.race([encoder.done, delay(5000, -1)]) !== 0) fail("audio");
+    await checkRecording(destination, expected, env);
+  } finally {
+    await Promise.allSettled([stop(encoder), browser?.close()]);
+    await stop(pulse);
+    await rm(home, {recursive: true, force: true});
+  }
+}
+
+try {
+  await record();
+} catch (error) {
+  console.log(JSON.stringify({error: error instanceof RecordingError ? error.message : "runtime"}));
+  process.exitCode = 1;
+}

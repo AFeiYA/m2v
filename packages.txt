@@ -3,5 +3,7 @@ libass-dev
 fonts-noto-cjk
 fonts-wqy-zenhei
 chromium
+pulseaudio
+pulseaudio-utils
 libatomic1
 xz-utils

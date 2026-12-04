@@ -31,7 +31,7 @@ def direct_song_id(url: str) -> str | None:
     return parts[1].lower() if len(parts) >= 2 and parts[0] == "song" else None
 
 
-async def song_imports(db, user_id, song, submitted_url):
+async def song_imports(db, user_id, song, submitted_url, *, resolve_legacy=None):
     """Match new IDs and lazily identify legacy tasks without trusting titles as identity."""
     query = select(Task).where(Task.user_id == user_id, live_task(), Task.suno_url.isnot(None), or_(
         func.lower(Task.config_snapshot["suno_song_id"].as_string()) == song.id,
@@ -52,7 +52,7 @@ async def song_imports(db, user_id, song, submitted_url):
                 # for legacy imports and verify the actual ID.
                 from src.suno_fetch import fetch_song
                 try:
-                    old_song = await asyncio.to_thread(fetch_song, task.suno_url)
+                    old_song = await asyncio.to_thread(resolve_legacy or fetch_song, task.suno_url)
                     identity = old_song.id
                 except Exception:
                     continue
@@ -64,9 +64,9 @@ async def song_imports(db, user_id, song, submitted_url):
     return matches
 
 
-async def reusable_audio(db, user_id, song, submitted_url, storage):
+async def reusable_audio(db, user_id, song, submitted_url, storage, *, resolve_legacy=None):
     """Reuse only the owner's available original audio, independently of lyric versions."""
-    candidates = await song_imports(db, user_id, song, submitted_url)
+    candidates = await song_imports(db, user_id, song, submitted_url, resolve_legacy=resolve_legacy)
     candidates.sort(key=lambda task: task.status != TaskStatus.COMPLETED)
     for task in candidates:
         from src.models import AlignmentExecution
@@ -79,8 +79,8 @@ async def reusable_audio(db, user_id, song, submitted_url, storage):
     return None
 
 
-async def reusable_import(db, user_id, song, submitted_url, signature, options, storage):
-    for task in await song_imports(db, user_id, song, submitted_url):
+async def reusable_import(db, user_id, song, submitted_url, signature, options, storage, *, resolve_legacy=None):
+    for task in await song_imports(db, user_id, song, submitted_url, resolve_legacy=resolve_legacy):
         snapshot = dict(task.config_snapshot or {})
         previous = snapshot.get("import_lyrics_signature")
         if previous is None:

@@ -35,6 +35,19 @@ The HF SDK remains **Gradio** (`sdk: gradio`, `app_file: app.py` in README).
 It installs `requirements.txt` and `packages.txt`; the root Dockerfile is an
 alternative container build, not the Gradio Space's startup configuration.
 
+## Public playback recording trial
+
+`staging.fovea.si/app` offers **Record & align** for authorized public Suno
+song and share URLs. If public lyrics are unavailable, paste them into the
+form. The recording worker runs Chromium and a private PulseAudio sink inside
+the Gradio Space. No browser session or platform account credentials are used.
+The option is enabled on the staging Space only.
+
+There is one active recording slot. Playback takes place in real time, with a
+limit of eight minutes per song. The song library shows the task while recording
+and aligning. A failed or silent recording refunds the alignment hold. Retry
+from the song card or reuse a successful recording by importing the same song.
+
 ## Before enabling paid usage
 
 - Configure durable SQL and private object storage. Verify fresh imports restore

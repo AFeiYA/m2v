@@ -127,6 +127,12 @@ def test_download_requires_access_token_and_task_ownership(sandbox):
 
 
 def test_cloud_plugin_routes_authentication(sandbox, monkeypatch):
+    from src import suno_fetch
+
+    def unpublished(*args, **kwargs):
+        raise suno_fetch.SongNotPublishedError(status_code=404)
+
+    monkeypatch.setattr(suno_fetch, "fetch_song", unpublished)
     # 1. 元数据探测接口在云端公开可用
     assert sandbox.client.get("/api/suno/publish_status", params={"url": "invalid"}).status_code in (400, 422)
 
@@ -195,6 +201,82 @@ def submit(sandbox, monkeypatch, source):
         return audio, lyrics, output_dir / "source.json", song
     monkeypatch.setattr(suno_fetch, "download_song", download)
     return sandbox.client.post("/api/tasks/from-suno", headers=headers(), json={"suno_url": "https://suno.com/s/test"})
+
+
+def test_public_recording_runs_in_worker_and_reuses_recorded_audio(sandbox, monkeypatch):
+    from src import public_song_recording as recording
+
+    monkeypatch.setenv("SPACE_ID", "LucaZhou/suno2mv-api-staging")
+    observed = install_pipeline(sandbox, monkeypatch, False)
+    song_id = "45ee69c4-412d-420c-9777-2fdbf6322597"
+    url = f"https://suno.com/song/{song_id}"
+    song = recording.SunoSong(song_id, "Test song", "Artist", "", "", "", "", 0.0)
+    monkeypatch.setattr(recording, "fetch_public_song", lambda _: song)
+    recordings = []
+
+    def capture(url, path):
+        recordings.append(url)
+        path.write_bytes(b"test audio")
+
+    monkeypatch.setattr(recording, "record_public_song", capture)
+    payload = {"suno_url": url, "record_public_audio": True, "allow_audio_recording": True, "lyrics_text": "first lyrics"}
+    response = sandbox.client.post("/api/tasks/from-suno", headers=headers(), json=payload)
+    assert response.status_code == 200, response.text
+    first_id = response.json()["task_id"]
+    first_audio = response.json()["mp3_key"]
+    task = sandbox.client.get(f"/api/tasks/{first_id}", headers=headers()).json()
+    assert task["status"] == "completed"
+    assert task["source_recording"] is True
+
+    repeat = sandbox.client.post("/api/tasks/from-suno", headers=headers(),
+                                  json={**payload, "suno_url": "https://suno.com/s/FoveaTest"})
+    assert repeat.json()["task_id"] == first_id
+    changed = sandbox.client.post("/api/tasks/from-suno", headers=headers(),
+                                   json={**payload, "lyrics_text": "edited lyrics"})
+    assert changed.json()["mp3_key"] == first_audio
+    assert changed.json()["task_id"] != first_id
+    assert recordings == [url] and len(observed) == 2
+    assert sandbox.client.get("/api/auth/me", headers=headers()).json()["credits"] == 3
+
+
+def test_public_recording_admission_retry_and_refund(sandbox, monkeypatch):
+    from src import public_song_recording as recording
+
+    payload = {"suno_url": "https://suno.com/s/FoveaTest", "record_public_audio": True,
+               "allow_audio_recording": True, "lyrics_text": "example lyrics"}
+    monkeypatch.setenv("SPACE_ID", "LucaZhou/suno2mv-api")
+    assert sandbox.client.post("/api/tasks/from-suno", headers=headers(), json=payload).status_code == 404
+    monkeypatch.setenv("SPACE_ID", "LucaZhou/suno2mv-api-staging")
+    assert sandbox.client.post("/api/tasks/from-suno", headers=headers(),
+                                json={**payload, "allow_audio_recording": False}).status_code == 400
+    song = recording.SunoSong("45ee69c4-412d-420c-9777-2fdbf6322597", "Test", "", "", "", "", "", 0.0)
+    monkeypatch.setattr(recording, "fetch_public_song", lambda _: song)
+    dispatches = []
+    with monkeypatch.context() as m:
+        m.setattr(api_server, "_dispatch_task", lambda *args: dispatches.append(args) or "test-queue")
+        response = sandbox.client.post("/api/tasks/from-suno", headers=headers(), json=payload)
+        assert response.status_code == 200, response.text
+        assert sandbox.client.post("/api/tasks/from-suno", headers=headers("bob"), json=payload).status_code == 429
+    task_id = response.json()["task_id"]
+    assert len(dispatches) == 1
+
+    def fail_recording(*_):
+        raise RuntimeError("Radio silence")
+
+    monkeypatch.setattr(recording, "record_public_song", fail_recording)
+    monkeypatch.setattr(worker, "_publish_progress", lambda *args: None)
+    with pytest.raises(RuntimeError, match="Radio silence"):
+        worker.process_song_task(*dispatches[0])
+    assert sandbox.client.get("/api/auth/me", headers=headers()).json()["credits"] == 5
+    assert sandbox.client.get("/api/auth/me", headers=headers("bob")).json()["credits"] == 5
+    assert sandbox.client.get(f"/api/tasks/{task_id}", headers=headers()).json()["status"] == "failed"
+
+    install_pipeline(sandbox, monkeypatch, False)
+    monkeypatch.setattr(recording, "record_public_song", lambda _, path: path.write_bytes(b"audio"))
+    retry = sandbox.client.post(f"/api/tasks/{task_id}/retry", headers=headers())
+    assert retry.status_code == 200, retry.text
+    assert sandbox.client.get(f"/api/tasks/{task_id}", headers=headers()).json()["status"] == "completed"
+    assert sandbox.client.get("/api/auth/me", headers=headers()).json()["credits"] == 4
 
 
 @pytest.mark.parametrize("source", ["upload", "suno"])

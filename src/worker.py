@@ -195,8 +195,26 @@ def process_song_task(
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
-        loop.run_until_complete(storage.load(mp3_key, mp3_local))
         loop.run_until_complete(storage.load(lyrics_key, lyrics_local))
+        if (config_dict or {}).get("public_audio_recording") and not loop.run_until_complete(storage.exists(mp3_key)):
+            from src.public_song_recording import record_public_song
+            from src.song_assets import save_source
+            from src.suno_fetch import SunoSong
+
+            recording_url = config_dict["recording_page"]
+            _update_task_status(task_id, current_step="preprocessing", progress=5)
+            _publish_progress(task_id, "preprocessing", 5, "Recording public song playback…")
+            record_public_song(recording_url, mp3_local)
+            _update_task_status(task_id, progress=8)
+            if mp3_local.stat().st_size > settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024:
+                raise RuntimeError("The recorded audio exceeds the upload size limit.")
+            source = SunoSong(id=recording_url.rsplit("/", 1)[-1], title=config_dict["recording_title"],
+                              artist=config_dict["recording_artist"], audio_url="",
+                              lyrics="", raw_prompt="", tags="", duration=0.0)
+            loop.run_until_complete(save_source(storage, mp3_key, source))
+            loop.run_until_complete(storage.save(mp3_key, mp3_local))
+        else:
+            loop.run_until_complete(storage.load(mp3_key, mp3_local))
 
         # ── 构建 pipeline 配置 ────────────────────────
         config = PipelineConfig()

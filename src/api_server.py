@@ -571,13 +571,24 @@ async def create_task_from_suno(
         )
 
     from src.suno_fetch import fetch_song, download_song, SongNotPublishedError
+    from src import public_song_recording
+    resolve_legacy = None
+    if req.record_public_audio:
+        if not public_song_recording.is_enabled():
+            raise HTTPException(404, "Cloud song recording is only available on staging.")
+        if not req.allow_audio_recording or not req.ass_only:
+            raise HTTPException(400, "Confirm you have permission to record this audio and select alignment only.")
+        resolve_legacy = public_song_recording.fetch_public_song
     try:
-        song = await asyncio.to_thread(fetch_song, clean_url)
+        song = await asyncio.to_thread(resolve_legacy or fetch_song, clean_url)
     except SongNotPublishedError as e:
         detail = e.format_message("zh" if is_zh else "en") if hasattr(e, "format_message") else str(e)
         prefix = "导入链接歌曲失败: " if is_zh else "Failed to fetch song from link: "
         raise HTTPException(400, f"{prefix}{detail}")
     except Exception as e:
+        if req.record_public_audio:
+            detail = str(e) if isinstance(e, ValueError) else "The staging server could not read this public song page."
+            raise HTTPException(400, detail) from e
         prefix = "导入链接歌曲失败: " if is_zh else "Failed to fetch song from link: "
         raise HTTPException(400, f"{prefix}{e}")
 
@@ -615,13 +626,14 @@ async def create_task_from_suno(
                               task_id=existing.id, video_job_id=video_job_id, message=message)
 
     if not req.force_realign:
-        existing = await reusable_import(db, user.id, song, clean_url, signature, options, storage)
+        existing = await reusable_import(db, user.id, song, clean_url, signature, options, storage,
+                                         resolve_legacy=resolve_legacy)
         if existing:
             return await reuse_response(existing)
 
     # 检查是否已存在当前歌曲的用户自改版本 (单版本模型：保护用户自改歌词不被静默覆盖)
     from src.suno_import_identity import song_imports
-    existing_imports = await song_imports(db, user.id, song, clean_url)
+    existing_imports = await song_imports(db, user.id, song, clean_url, resolve_legacy=resolve_legacy)
     active_custom = next(
         (t for t in existing_imports if (t.config_snapshot or {}).get("is_custom_lyrics") and t.status in (TaskStatus.COMPLETED, TaskStatus.PROCESSING, TaskStatus.PENDING)),
         None,
@@ -645,6 +657,9 @@ async def create_task_from_suno(
     claim = sha256(json.dumps([user.id, song.id, signature, alignment_options(options)], sort_keys=True).encode()).hexdigest()
     if req.force_realign:
         claim = sha256(uuid.uuid4().bytes).hexdigest()
+    if req.record_public_audio:
+        from src.queue_limiter import lock_admission
+        await lock_admission(db)
     old_claim = (await db.execute(select(Task).where(Task.idempotency_key == claim))).scalar_one_or_none()
     if old_claim and (old_claim.status in (TaskStatus.PENDING, TaskStatus.PROCESSING) or
                       (old_claim.status == TaskStatus.COMPLETED and old_claim.alignment_json_key and
@@ -660,8 +675,11 @@ async def create_task_from_suno(
     from src.storage_accounting import check_storage_quota
     await check_storage_quota(db, user)
     task_id = str(uuid.uuid4())
-    cached_audio = await reusable_audio(db, user.id, song, clean_url, storage)
+    cached_audio = await reusable_audio(db, user.id, song, clean_url, storage, resolve_legacy=resolve_legacy)
     owns_audio = cached_audio is None
+    will_record = req.record_public_audio and owns_audio
+    if will_record:
+        await public_song_recording.require_slot(db)
     mp3_key = cached_audio.input_mp3_key if cached_audio else f"uploads/{user.id}/{task_id}/source.mp3"
     lyrics_key = f"uploads/{user.id}/{task_id}/source.txt"
     task = Task(
@@ -669,6 +687,8 @@ async def create_task_from_suno(
         suno_url=canonical_url, input_mp3_key=mp3_key, input_lyrics_key=lyrics_key,
         idempotency_key=claim,
         config_snapshot={**options, "suno_song_id": song.id, "import_lyrics_signature": signature,
+                         **({"public_audio_recording": True, "recording_page": canonical_url,
+                             "recording_title": song.title, "recording_artist": song.artist} if will_record else {}),
                          **({"reuse_stems_from": cached_audio.id} if cached_audio else {})},
     )
     owner_id = user.id
@@ -688,7 +708,7 @@ async def create_task_from_suno(
     async with _prepare_import(db, task, storage, cleanup):
         with tempfile.TemporaryDirectory(prefix="m2v-suno-") as download_dir:
             directory = Path(download_dir)
-            if owns_audio:
+            if owns_audio and not will_record:
                 if not (song.audio_url or song.video_url):
                     raise HTTPException(400, "Unable to find direct audio URL for this song.")
                 try:
@@ -712,7 +732,7 @@ async def create_task_from_suno(
             await storage.save(lyrics_key, lyrics_tmp)
 
     # 单版本保留模型：若用户显式确认覆盖旧的自改版本，将旧的自改版本移入回收站
-    if req.overwrite_custom and active_custom:
+    if req.overwrite_custom and active_custom and not req.record_public_audio:
         from src.version_lifecycle import trash_version
         try:
             await trash_version(db, user.id, active_custom.id)
@@ -722,7 +742,8 @@ async def create_task_from_suno(
     await _commit_and_dispatch(db, task)
     return UploadResponse(
         mp3_key=mp3_key, lyrics_key=lyrics_key, task_id=task.id,
-        message=f"Successfully imported '{final_title}' and created project.",
+        message=("Cloud recording queued. You can leave this page and check the song library later."
+                 if will_record else f"Successfully imported '{final_title}' and created project."),
     )
 
 
@@ -797,7 +818,13 @@ async def retry_task(
 
     storage = get_storage()
     if not task.input_mp3_key or not await storage.exists(task.input_mp3_key):
-        raise HTTPException(410, "Original audio file is no longer available in storage. Please re-import.")
+        from src import public_song_recording
+        from src.queue_limiter import lock_admission
+
+        if not ((task.config_snapshot or {}).get("public_audio_recording") and public_song_recording.is_enabled()):
+            raise HTTPException(410, "Original audio file is no longer available in storage. Please re-import.")
+        await lock_admission(db)
+        await public_song_recording.require_slot(db)
     if not task.input_lyrics_key or not await storage.exists(task.input_lyrics_key):
         raise HTTPException(410, "Original lyrics file is no longer available in storage. Please re-import.")
 
@@ -1323,6 +1350,7 @@ def _task_to_response(task: Task) -> TaskResponse:
         suno_url=task.suno_url,
         status=task.status.value if isinstance(task.status, TaskStatus) else task.status,
         current_step=task.current_step.value if isinstance(task.current_step, TaskStep) else task.current_step,
+        source_recording=bool((task.config_snapshot or {}).get("public_audio_recording")),
         progress=task.progress,
         input_mp3_key=task.input_mp3_key,
         input_lyrics_key=task.input_lyrics_key,
