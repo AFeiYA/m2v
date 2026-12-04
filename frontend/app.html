@@ -299,6 +299,12 @@
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg>
               <span>Paste a public song link to import audio and lyrics automatically</span>
             </div>
+            <div id="cloud-recording-fields" class="upload-field" hidden>
+              <label for="public-recording-lyrics">Lyrics (optional)</label>
+              <textarea class="custom-lyrics-textarea" id="public-recording-lyrics" rows="5" placeholder="Paste lyrics if the public song page does not include them"></textarea>
+              <label><input type="checkbox" id="public-recording-consent"> I have permission to record and use this audio.</label>
+              <p class="suno-input-hint">Staging test · Recording takes as long as the song plays. You can check the result in Song Library.</p>
+            </div>
 
             <details class="import-options"><summary>Advanced import settings</summary>
             <div class="upload-field" style="margin-bottom: 1rem;">
@@ -726,7 +732,7 @@
   <script src="/studio-adapters.js?v=20261022_credits"></script>
   <script src="/media-arbiter.js?v=20261019_arbiter"></script>
   <script src="/workspace.js?v=20261027_latest_lyrics"></script>
-  <script src="/dashboard.js?v=20261103_auth_flow"></script>
+  <script src="/dashboard.js?v=20261204_cloud_recording"></script>
   <script src="/billing.js?v=20261031_pricing"></script>
 </body>
 </html>

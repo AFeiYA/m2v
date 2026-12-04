@@ -42,6 +42,8 @@ def date(task):
 def version(task, count=0):
     return {"id": task.id, "title": task.song_title or task.title or "Untitled",
             "status": task.status.value, "progress": task.progress,
+            "current_step": task.current_step.value,
+            "source_recording": bool((task.config_snapshot or {}).get("public_audio_recording")),
             "editable": task.status == TaskStatus.COMPLETED and bool(task.alignment_json_key),
             "updated_at": date(task).isoformat(), "export_count": count,
             "has_ass": bool(task.output_ass_key or task.alignment_json_key), "has_video": bool(task.output_mp4_key),

@@ -1,0 +1,164 @@
+"""Capture authorized public song playback in the staging Space."""
+from __future__ import annotations
+
+from html import unescape
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+from urllib.parse import urljoin, urlsplit
+
+import requests
+
+from src.suno_fetch import SunoSong, _clean_lyrics, _extract_clip_from_rsc
+
+
+STAGING_SPACE = "lucazhou/suno2mv-api-staging"
+ROOT = Path(__file__).resolve().parents[1]
+SONG_PATH = re.compile(r"/song/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/?", re.I)
+SHARE_PATH = re.compile(r"/s/[A-Za-z0-9_-]{4,64}/?")
+PAGE_LIMIT = 8 * 1024 * 1024
+MAX_CAPTURE_SECONDS = 8 * 60
+
+
+def is_enabled() -> bool:
+    return os.environ.get("SPACE_ID", "").lower() == STAGING_SPACE
+
+
+async def require_slot(db) -> None:
+    """Check capacity while the caller holds the shared admission lock."""
+    from fastapi import HTTPException
+    from sqlalchemy import select
+
+    from src.alignment_execution import now
+    from src.models import AlignmentExecution, Task, TaskStatus
+    from src.version_lifecycle import live_task
+
+    recording = (await db.execute(select(Task.id).join(
+        AlignmentExecution, AlignmentExecution.task_id == Task.id,
+    ).where(
+        Task.config_snapshot["public_audio_recording"].as_boolean().is_(True),
+        Task.status.in_([TaskStatus.PENDING, TaskStatus.PROCESSING]),
+        AlignmentExecution.lease_until > now(),
+        live_task(),
+    ).limit(1))).scalar_one_or_none()
+    if recording:
+        raise HTTPException(429, "Cloud recording is busy. Wait for the current song to finish.")
+
+
+def public_page_url(value: str) -> str:
+    target = urlsplit(value.strip())
+    if (target.scheme != "https" or target.netloc.lower() not in ("suno.com", "www.suno.com")
+            or not (SONG_PATH.fullmatch(target.path) or SHARE_PATH.fullmatch(target.path))):
+        raise ValueError("Enter a public Suno song or share link.")
+    return f"https://suno.com{target.path.rstrip('/')}"
+
+
+def fetch_public_song(value: str) -> SunoSong:
+    """Read public HTML without credentials, direct media URLs or external redirects."""
+    url = public_page_url(value)
+    deadline = time.monotonic() + 15
+    with requests.Session() as session:
+        session.trust_env = False
+        for _ in range(5):
+            with session.get(url, allow_redirects=False, stream=True, timeout=(5, 10)) as response:
+                if response.is_redirect:
+                    url = public_page_url(urljoin(url, response.headers["Location"]))
+                    continue
+                if response.status_code != 200:
+                    raise ValueError("This song page is not available to the staging server.")
+                match = SONG_PATH.fullmatch(urlsplit(url).path)
+                if not match:
+                    raise ValueError("This share link did not resolve to a public song page.")
+                body = bytearray()
+                for block in response.iter_content(65536):
+                    if time.monotonic() > deadline:
+                        raise ValueError("The public song page took too long to load.")
+                    body.extend(block)
+                    if len(body) > PAGE_LIMIT:
+                        raise ValueError("The song page was too large to read.")
+                break
+        else:
+            raise ValueError("The share link redirected too many times.")
+
+    song_id = match[1].lower()
+    html = body.decode("utf-8", errors="replace")
+    clip = _extract_clip_from_rsc(html) or {}
+    if str(clip.get("id", "")).lower() != song_id:
+        clip = {}
+    if clip.get("is_public") is False:
+        raise ValueError("Publish the song on Suno before recording it.")
+    metadata = clip.get("metadata") or {}
+    prompt = str(metadata.get("prompt") or "")
+    og_title = re.search(r'<meta\s+property="og:title"\s+content="([^"]*)"', html, re.I)
+    return SunoSong(
+        id=song_id,
+        title=str(clip.get("title") or (unescape(og_title[1]) if og_title else "Suno song"))[:200],
+        artist=str(clip.get("display_name") or clip.get("handle") or "")[:160],
+        audio_url="",
+        lyrics=_clean_lyrics(prompt),
+        raw_prompt=prompt,
+        tags="",
+        duration=0.0,
+        raw_clip=clip,
+    )
+
+
+def record_public_song(url: str, output: Path) -> None:
+    """Record a clean browser session via its own Linux virtual audio device."""
+    if not is_enabled():
+        raise RuntimeError("Cloud song recording is only enabled in the staging Space.")
+    target = public_page_url(url)
+    if not SONG_PATH.fullmatch(urlsplit(target).path):
+        raise RuntimeError("Recording requires a canonical public song page.")
+    node = shutil.which("node")
+    chromium = os.environ.get("CHROME_PATH") or shutil.which("chromium")
+    if not node or not chromium or not all(shutil.which(tool) for tool in ("ffmpeg", "ffprobe", "pulseaudio", "pactl")):
+        raise RuntimeError("Cloud recording tools are not ready in the staging Space.")
+    # Do not expose application credentials to the browser or audio processes.
+    env = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ}
+    env["TMPDIR"] = str(output.parent)
+    command = [
+        node, str(ROOT / "frontend/motion/scripts/record-public-song.mjs"),
+        target, str(output), chromium, str(MAX_CAPTURE_SECONDS),
+    ]
+    import fcntl
+
+    with (Path(tempfile.gettempdir()) / "m2v-public-audio-recording.lock").open("ab") as slot:
+        try:
+            fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError("The previous recording is still closing. Please retry shortly.") from exc
+        with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              text=True, start_new_session=True) as recorder:
+            try:
+                stdout, _ = recorder.communicate(timeout=MAX_CAPTURE_SECONDS + 75)
+            except subprocess.TimeoutExpired as exc:
+                try:
+                    os.killpg(recorder.pid, signal.SIGTERM)
+                    recorder.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(recorder.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                raise RuntimeError("Playback took too long or stopped responding. Try again with a shorter song.") from exc
+    if recorder.returncode:
+        try:
+            payload = json.loads(stdout)
+        except ValueError:
+            payload = {}
+        errors = {
+            "page": "The staging server could not open this public Suno song.",
+            "play": "The public song player did not start on the staging server.",
+            "interrupted": "Playback stalled or ended early. No incomplete recording was saved.",
+            "duration": "Cloud recording supports songs up to 8 minutes long.",
+            "audio": "Playback finished, but no complete, audible recording was received.",
+        }
+        raise RuntimeError(errors.get(payload.get("error"), "The staging recording tools could not start."))
+    if not output.is_file() or output.stat().st_size == 0:
+        raise RuntimeError("No audio file was produced by the cloud recorder.")

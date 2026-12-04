@@ -728,6 +728,13 @@ function initUpload() {
   const tabLocal = $("#tab-local");
   const sunoForm = $("#suno-form");
   const uploadForm = $("#upload-form");
+  const cloudRecording = ["staging.fovea.si", "lucazhou-suno2mv-api-staging.hf.space"].includes(location.hostname);
+  if (cloudRecording && sunoForm) {
+    $("#cloud-recording-fields").hidden = false;
+    $("#public-recording-consent").required = true;
+    sunoForm.querySelector(".suno-input-hint span").textContent = "Paste a public Suno song link to record and align it in the cloud.";
+    $("#btn-suno-submit").textContent = "Record & align";
+  }
 
   if (tabSuno && tabLocal && sunoForm && uploadForm) {
     tabSuno.addEventListener("click", () => {
@@ -755,7 +762,9 @@ function initUpload() {
       const isZh = window.currentLocale === "zh";
       const btn = $("#btn-suno-submit");
       btn.disabled = true;
-      btn.textContent = isZh ? "⏳ 正在导入歌曲并提取音频…" : "⏳ Importing Suno song and audio…";
+      btn.textContent = cloudRecording
+        ? (isZh ? "正在提交录音…" : "Starting cloud recording…")
+        : (isZh ? "⏳ 正在导入歌曲并提取音频…" : "⏳ Importing Suno song and audio…");
 
       try {
         const payload = {
@@ -765,6 +774,11 @@ function initUpload() {
           skip_separation: $("#suno-opt-skip-sep").checked,
           ass_only: true,
           beat_effects: $("#suno-opt-beat") ? $("#suno-opt-beat").checked : true,
+          ...(cloudRecording ? {
+            record_public_audio: true,
+            allow_audio_recording: $("#public-recording-consent").checked,
+            lyrics_text: $("#public-recording-lyrics").value.trim() || undefined,
+          } : {}),
         };
 
         let res = await api("/api/tasks/from-suno", {
@@ -824,7 +838,9 @@ function initUpload() {
         showStatus(`❌ ${msg || defaultMsg}`, true);
       } finally {
         btn.disabled = false;
-        btn.textContent = isZh ? "⚡ 导入并对齐歌词" : "⚡ Import & align lyrics";
+        btn.textContent = cloudRecording
+          ? (isZh ? "录制并对齐" : "Record & align")
+          : (isZh ? "⚡ 导入并对齐歌词" : "⚡ Import & align lyrics");
       }
     });
   }
@@ -1185,6 +1201,12 @@ function renderSong(song) {
   const latest=song.versions?.find(v=>v.id===song.latest_task_id);
   const lyrics=song.versions?.find(v=>v.id===current);
   const isZh = window.currentLocale === 'zh';
+  if (latest?.source_recording && ["pending", "processing"].includes(song.status)) {
+    labels.pending = isZh ? "已排队录制" : "Recording queued";
+    if (latest.current_step === "preprocessing" && song.progress <= 8) {
+      labels.processing = isZh ? "正在云端录制音频" : "Recording audio in the cloud";
+    }
+  }
   const retryBtn = song.status === 'failed' && song.latest_task_id
     ? `<button class="btn btn-primary btn-sm" data-action="retry-alignment" data-task-id="${encodeURIComponent(song.latest_task_id)}">${isZh ? '重新对齐 (-20 积分)' : 'Retry alignment (-20 credits)'}</button>`
     : '';
@@ -1275,7 +1297,8 @@ function renderTask(task) {
   };
 
   const statusText = statusMap[task.status] || task.status;
-  const stepText = stepMap[task.current_step] || task.current_step;
+  const stepText = task.source_recording && task.current_step === "preprocessing" && task.progress <= 8
+    ? "Recording audio in the cloud" : stepMap[task.current_step] || task.current_step;
   const date = new Date(task.created_at).toLocaleString();
 
   let progressBar = "";

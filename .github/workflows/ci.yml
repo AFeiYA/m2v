@@ -91,6 +91,16 @@ jobs:
             sudo apt-get install -y ffmpeg
           fi
 
+      - name: Verify cloud recording with a synthetic tone
+        if: github.ref == 'refs/heads/staging' && steps.render_scope.outputs.run_render_tests == '1'
+        working-directory: frontend/motion
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils
+          CHROME_PATH=$(node --input-type=module -e 'import { chromium } from "playwright-core"; process.stdout.write(chromium.executablePath())')
+          node scripts/record-public-song.mjs https://suno.com/song/00000000-0000-0000-0000-000000000000 "$RUNNER_TEMP/recording-test.mp3" "$CHROME_PATH" 10 --test-tone
+          test -s "$RUNNER_TEMP/recording-test.mp3"
+
       - name: Install Python dependencies
         run: |
           pip install --prefer-binary -r requirements.txt pytest pytest-cov requests gradio ruff

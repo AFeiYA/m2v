@@ -75,6 +75,8 @@ class SunoTaskRequest(BaseModel):
     lyrics_text: str | None = None
     force_realign: bool = False
     overwrite_custom: bool = False
+    record_public_audio: bool = False
+    allow_audio_recording: bool = False
 
 
 class RealignTaskRequest(BaseModel):
@@ -91,6 +93,7 @@ class TaskResponse(BaseModel):
     suno_url: str | None = None
     status: str
     current_step: str
+    source_recording: bool = False
     progress: int
     input_mp3_key: str
     input_lyrics_key: str
