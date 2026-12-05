@@ -6,12 +6,14 @@ import {join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
 import {promisify} from "node:util";
 import {chromium} from "playwright-core";
+import {createRecordingNetworkTrace} from "./recording-network-trace.mjs";
 
 const exec = promisify(execFile);
 const [songUrl, destination, executablePath, seconds, trial] = process.argv.slice(2);
 const limit = Number(seconds);
 const songPath = /^\/song\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const diagnostics = {mediaDenied: 0, mediaFailed: 0, scriptsBlocked: 0, scriptsFailed: 0, pageErrors: 0};
+let trace = {};
 
 class RecordingError extends Error {}
 const fail = (code) => { throw new RecordingError(code); };
@@ -83,7 +85,8 @@ async function record() {
   const socket = join(home, "pulse.sock");
   const env = {...process.env, HOME: home, XDG_CONFIG_HOME: home, XDG_RUNTIME_DIR: home,
     PULSE_SERVER: `unix:${socket}`, PULSE_SINK: "fovea"};
-  let pulse, encoder, browser;
+  const network = createRecordingNetworkTrace(target.pathname.split("/").pop());
+  let pulse, encoder, browser, page;
   try {
     pulse = begin("pulseaudio", [
       "--daemonize=no", "--exit-idle-time=-1", "--use-pid-file=no", "-n",
@@ -137,20 +140,23 @@ async function record() {
         </script>
       `}));
     }
-    const page = await context.newPage();
+    page = await context.newPage();
     page.on("pageerror", () => { diagnostics.pageErrors++; });
     page.on("response", (response) => {
       const type = response.request().resourceType();
       if (isMediaRequest(response.request()) && [401, 403, 429].includes(response.status())) diagnostics.mediaDenied++;
       if (type === "script" && response.status() >= 400) diagnostics.scriptsFailed++;
+      network.record(response.request(), {status: response.status(), contentType: response.headers()["content-type"]});
     });
     page.on("requestfailed", (request) => {
       if (isMediaRequest(request)) diagnostics.mediaFailed++;
+      network.record(request, {failure: request.failure()?.errorText ?? "network_error"});
     });
     await page.addInitScript(() => {
       // The page can play a sub-second warm-up clip before starting the song.
       // Wait for a real track to advance, then pin it so autoplay cannot switch songs.
       const candidates = new Set();
+      const attempted = new Set();
       let selected;
       let source;
       let ended = false;
@@ -162,10 +168,25 @@ async function record() {
       // Some web players create an Audio element without mounting it in the DOM.
       const originalPlay = HTMLMediaElement.prototype.play;
       HTMLMediaElement.prototype.play = function (...args) {
-        if (armed && !selected) this.addEventListener("playing", observeStart, {once: true});
+        if (armed && !selected) {
+          attempted.add(this);
+          this.addEventListener("playing", observeStart, {once: true});
+        }
         return Reflect.apply(originalPlay, this, args);
       };
       window.foveaArmPlayback = () => { armed = true; };
+      window.foveaPlaybackDiagnostics = () => {
+        const tracks = new Set([...(selected ? [selected] : []), ...attempted, ...document.querySelectorAll("audio, video")]);
+        return Array.from(tracks).slice(0, 4).map((track) => ({
+          source: track.currentSrc.startsWith("blob:") ? "blob"
+            : track.currentSrc.startsWith("data:") ? "data" : track.currentSrc ? "url" : "empty",
+          attempted: attempted.has(track), paused: track.paused,
+          readyState: track.readyState, networkState: track.networkState,
+          mediaError: track.error?.code ?? 0,
+          positionMs: Math.round(track.currentTime * 1000),
+          durationMs: Number.isFinite(track.duration) ? Math.round(track.duration * 1000) : null,
+        }));
+      };
       window.foveaPlayback = () => {
         if (!selected && armed) {
           // Include mounted media in case the site swaps handlers during hydration.
@@ -228,6 +249,7 @@ async function record() {
       const labeled = playButtons.filter({hasText: /^\s*Play\s*$/i});
       const play = (await labeled.count() ? labeled : playButtons).first();
       await page.evaluate(() => window.foveaArmPlayback());
+      network.beginPlayback();
       await play.click({timeout: 5000});
     } catch {
       fail("play_click");
@@ -250,7 +272,7 @@ async function record() {
       }
       if (state?.replaced || encoder.child.exitCode !== null) fail("interrupted");
       if (Date.now() - lastAdvance > 10000) {
-        fail(lastPosition ? "interrupted" : diagnostics.mediaDenied ? "media_denied" : "play_start");
+        fail(lastPosition ? "interrupted" : network.hasSongMediaDenial() ? "media_denied" : "play_start");
       }
       await delay(200);
     }
@@ -258,6 +280,15 @@ async function record() {
     encoder.child.stdin.end("q\n");
     if (await Promise.race([encoder.done, delay(5000, -1)]) !== 0) fail("audio");
     await checkRecording(destination, expected, env);
+  } catch (error) {
+    trace = network.snapshot();
+    if (page && !page.isClosed()) {
+      trace.player = await Promise.race([
+        page.evaluate(() => window.foveaPlaybackDiagnostics?.()).catch(() => null),
+        delay(750, null),
+      ]);
+    }
+    throw error;
   } finally {
     await Promise.allSettled([stop(encoder), browser?.close()]);
     await stop(pulse);
@@ -268,6 +299,6 @@ async function record() {
 try {
   await record();
 } catch (error) {
-  console.log(JSON.stringify({error: error instanceof RecordingError ? error.message : "runtime", diagnostics}));
+  console.log(JSON.stringify({error: error instanceof RecordingError ? error.message : "runtime", diagnostics, trace}));
   process.exitCode = 1;
 }

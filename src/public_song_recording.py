@@ -114,6 +114,63 @@ def fetch_public_song(value: str) -> SunoSong:
     )
 
 
+def _safe_network_row(row: dict) -> dict:
+    host = row.get("host")
+    if (not isinstance(host, str) or len(host) > 80
+            or not re.fullmatch(r"(?:[a-z0-9-]+\.)*suno\.(?:com|ai)", host)):
+        return {}
+    safe = {"host": host}
+    for key, values in {
+        "phase": ("load", "play"),
+        "type": ("document", "fetch", "xhr", "media", "script", "other"),
+        "kind": ("document", "fetch", "media", "script"),
+    }.items():
+        if row.get(key) in values:
+            safe[key] = row[key]
+    status = row.get("status")
+    if type(status) is int and 100 <= status <= 599:
+        safe["status"] = status
+    count = row.get("count")
+    if type(count) is int and count > 0:
+        safe["count"] = min(count, 999)
+    if type(row.get("songMatch")) is bool:
+        safe["songMatch"] = row["songMatch"]
+    error = row.get("error")
+    if isinstance(error, str) and re.fullmatch(r"net::ERR_[A-Z0-9_]{1,48}|network_error", error):
+        safe["error"] = error
+    return safe
+
+
+def _safe_player_row(row: dict) -> dict:
+    safe = {}
+    if row.get("source") in ("blob", "data", "url", "empty"):
+        safe["source"] = row["source"]
+    for key in ("attempted", "paused"):
+        if type(row.get(key)) is bool:
+            safe[key] = row[key]
+    for key, high in (
+        ("readyState", 4), ("networkState", 3), ("mediaError", 4),
+        ("positionMs", 86_400_000), ("durationMs", 86_400_000),
+    ):
+        value = row.get(key)
+        if type(value) is int and 0 <= value <= high:
+            safe[key] = value
+    return safe
+
+
+def _safe_trace(trace) -> dict:
+    if not isinstance(trace, dict):
+        return {}
+    safe = {}
+    for key, limit, sanitize in (("network", 16, _safe_network_row), ("player", 4, _safe_player_row)):
+        rows = trace.get(key)
+        if isinstance(rows, list):
+            safe[key] = [entry for row in rows[:limit] if isinstance(row, dict) and (entry := sanitize(row))]
+    if type(trace.get("omitted")) is int:
+        safe["omitted"] = min(max(trace["omitted"], 0), 999)
+    return safe
+
+
 def record_public_song(url: str, output: Path) -> None:
     """Record a clean browser session via its own Linux virtual audio device."""
     if not is_enabled():
@@ -144,6 +201,7 @@ def record_public_song(url: str, output: Path) -> None:
             try:
                 stdout, _ = recorder.communicate(timeout=MAX_CAPTURE_SECONDS + 75)
             except subprocess.TimeoutExpired as exc:
+                log.warning("Cloud recording failed: stage=worker_timeout")
                 try:
                     os.killpg(recorder.pid, signal.SIGTERM)
                     recorder.wait(timeout=5)
@@ -178,8 +236,9 @@ def record_public_song(url: str, output: Path) -> None:
             for key in ("mediaDenied", "mediaFailed", "scriptsBlocked", "scriptsFailed", "pageErrors"):
                 if type(raw_counts.get(key)) is int:
                     counts[key] = min(max(raw_counts[key], 0), 999)
-        # Only fixed stage names and counts. Never log source URLs or cookies.
-        log.warning("Cloud recording failed: stage=%s diagnostics=%s", code, counts)
+        trace = _safe_trace(payload.get("trace"))
+        log.warning("Cloud recording failed: stage=%s diagnostics=%s trace=%s",
+                    code, counts, json.dumps(trace, separators=(",", ":")))
         raise RuntimeError(errors.get(code, "The staging recording tools could not start."))
     if not output.is_file() or output.stat().st_size == 0:
         raise RuntimeError("No audio file was produced by the cloud recorder.")

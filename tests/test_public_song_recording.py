@@ -77,3 +77,22 @@ def test_song_unavailable_anonymously_still_rejected(monkeypatch, status):
     monkeypatch.setattr(recording.requests, "Session", lambda: session)
     with pytest.raises(ValueError, match="opens without signing in"):
         recording.fetch_public_song(SONG)
+
+
+def test_recording_failure_trace_only_logs_allowed_fields():
+    safe = recording._safe_trace({
+        "network": [
+            {"host": "cdn1.suno.ai", "phase": "play", "type": "media", "kind": "media",
+             "status": 403, "songMatch": True, "count": 1, "url": SONG, "error": SONG},
+            {"host": "suno.ai.other-domain.com", "status": 403},
+        ],
+        "player": [{"source": "blob", "paused": True, "attempted": True, "mediaError": 4,
+                    "durationMs": None, "positionMs": 0, "src": SONG}],
+        "omitted": 3,
+    })
+    assert safe == {
+        "network": [{"host": "cdn1.suno.ai", "phase": "play", "type": "media", "kind": "media",
+                     "status": 403, "songMatch": True, "count": 1}],
+        "player": [{"source": "blob", "paused": True, "attempted": True, "mediaError": 4, "positionMs": 0}],
+        "omitted": 3,
+    }
