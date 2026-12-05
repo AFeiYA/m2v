@@ -5,7 +5,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "check": "tsc --noEmit",
-    "test": "npm run check && node --experimental-strip-types --test src/model.test.ts",
+    "test": "npm run check && node --experimental-strip-types --test src/model.test.ts scripts/recording-network-trace.test.mjs",
     "test:preview-local": "node scripts/test-preview-render.mjs",
     "dev": "npm run build && node scripts/server.mjs",
     "render": "node scripts/render.mjs",

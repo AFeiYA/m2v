@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {createRecordingNetworkTrace} from "./recording-network-trace.mjs";
+
+const songId = "45ee69c4-412d-420c-9777-2fdbf6322597";
+const request = (url, type) => ({url: () => url, resourceType: () => type});
+
+test("distinguishes play-time song media denials from other failed requests", () => {
+  const trace = createRecordingNetworkTrace(songId);
+  const song = request(`https://cdn1.suno.ai/${songId}.mp3`, "fetch");
+  trace.record(song, {status: 403});
+  trace.beginPlayback();
+  trace.record(request("https://cdn1.suno.ai/warmup.wav", "media"), {status: 403});
+  trace.record(request(`https://studio-api.suno.ai/clip/${songId}`, "xhr"), {status: 403});
+  assert.equal(trace.hasSongMediaDenial(), false);
+  trace.record(song, {status: 429});
+  assert.equal(trace.hasSongMediaDenial(), true);
+  assert.deepEqual(trace.snapshot().network[0], {
+    phase: "play", host: "cdn1.suno.ai", type: "fetch", kind: "media",
+    songMatch: true, status: 429, error: undefined, count: 1,
+  });
+});
+
+test("network trace redacts URLs and request error details", () => {
+  const trace = createRecordingNetworkTrace(songId);
+  trace.beginPlayback();
+  const stream = request(`https://cdn1.suno.ai/stream?clip=${songId}&secret=signed-value`, "fetch");
+  trace.record(stream, {status: 206, contentType: "audio/mpeg"});
+  trace.record(stream, {failure: "net::ERR_CONNECTION_RESET"});
+  trace.record(stream, {failure: "Unexpected signed-value"});
+  trace.record(request("https://suno.ai.example.com/path", "script"), {status: 403});
+  const result = trace.snapshot();
+  assert.equal(result.network.length, 3);
+  assert.ok(result.network.every((entry) => entry.songMatch));
+  assert.ok(result.network.some((entry) => entry.error === "net::ERR_CONNECTION_RESET"));
+  assert.ok(result.network.some((entry) => entry.error === "network_error"));
+  assert.doesNotMatch(JSON.stringify(result), new RegExp(`${songId}|signed-value|example\\.com|https://`));
+});
+
+test("trace output is bounded and keeps a target media denial above ancillary requests", () => {
+  const trace = createRecordingNetworkTrace(songId);
+  trace.beginPlayback();
+  for (let id = 0; id < 100; id++) {
+    trace.record(request(`https://cdn${id}.suno.ai/warmup.wav`, "media"), {status: 403});
+  }
+  const song = request(`https://cdn1.suno.ai/${songId}.mp3`, "media");
+  trace.record(song, {status: 403});
+  trace.record(song, {status: 403});
+  const {network, omitted} = trace.snapshot();
+  assert.equal(network.length, 16);
+  assert.equal(network[0].songMatch, true);
+  assert.equal(network[0].count, 2);
+  assert.equal(omitted, 85);
+});
