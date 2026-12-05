@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from html import unescape
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -24,6 +25,7 @@ SONG_PATH = re.compile(r"/song/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/?",
 SHARE_PATH = re.compile(r"/s/[A-Za-z0-9_-]{4,64}/?")
 PAGE_LIMIT = 8 * 1024 * 1024
 MAX_CAPTURE_SECONDS = 8 * 60
+log = logging.getLogger("m2v")
 
 
 def is_enabled() -> bool:
@@ -155,13 +157,29 @@ def record_public_song(url: str, output: Path) -> None:
             payload = json.loads(stdout)
         except ValueError:
             payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
         errors = {
-            "page": "The staging server could not open this public Suno song.",
-            "play": "The public song player did not start on the staging server.",
+            "page": "The staging server could not open this Suno song.",
+            "play_controls": "The Suno page loaded, but the staging server could not find the song's Play button.",
+            "play_click": "The staging server could not press Play on the Suno song page.",
+            "play_start": "Suno did not start playing after the staging server pressed Play.",
+            "media_denied": "Suno declined the audio playback request from the staging server.",
             "interrupted": "Playback stalled or ended early. No incomplete recording was saved.",
             "duration": "Cloud recording supports songs up to 8 minutes long.",
             "audio": "Playback finished, but no complete, audible recording was received.",
         }
-        raise RuntimeError(errors.get(payload.get("error"), "The staging recording tools could not start."))
+        code = payload.get("error")
+        if not isinstance(code, str) or code not in errors:
+            code = "runtime"
+        raw_counts = payload.get("diagnostics")
+        counts = {}
+        if isinstance(raw_counts, dict):
+            for key in ("mediaDenied", "mediaFailed", "scriptsBlocked", "scriptsFailed", "pageErrors"):
+                if type(raw_counts.get(key)) is int:
+                    counts[key] = min(max(raw_counts[key], 0), 999)
+        # Only fixed stage names and counts. Never log source URLs or cookies.
+        log.warning("Cloud recording failed: stage=%s diagnostics=%s", code, counts)
+        raise RuntimeError(errors.get(code, "The staging recording tools could not start."))
     if not output.is_file() or output.stat().st_size == 0:
         raise RuntimeError("No audio file was produced by the cloud recorder.")

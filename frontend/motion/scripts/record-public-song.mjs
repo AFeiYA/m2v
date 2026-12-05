@@ -11,14 +11,24 @@ const exec = promisify(execFile);
 const [songUrl, destination, executablePath, seconds, trial] = process.argv.slice(2);
 const limit = Number(seconds);
 const songPath = /^\/song\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const diagnostics = {mediaDenied: 0, mediaFailed: 0, scriptsBlocked: 0, scriptsFailed: 0, pageErrors: 0};
 
 class RecordingError extends Error {}
 const fail = (code) => { throw new RecordingError(code); };
 
-function allowed(url) {
+function allowed(url, songOrigin) {
   const target = new URL(url);
+  // A same-origin blob is a browser object used by MediaSource, not a remote host.
+  if (target.protocol === "blob:") return target.origin === songOrigin;
   return target.protocol === "https:" && !target.port && !target.username && !target.password
     && /(^|\.)suno\.(com|ai)$/.test(target.hostname);
+}
+
+function isMediaRequest(request) {
+  const type = request.resourceType();
+  // MediaSource may fetch audio segments as data requests.
+  return type === "media" || (["fetch", "xhr"].includes(type)
+    && /^cdn\d*\.suno\.ai$/.test(new URL(request.url()).hostname));
 }
 
 function begin(command, args, env, stdio) {
@@ -87,43 +97,66 @@ async function record() {
       args: ["--disable-background-networking", "--disable-extensions",
         "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE suno.com, EXCLUDE *.suno.com, EXCLUDE suno.ai, EXCLUDE *.suno.ai"],
     });
-    const context = await browser.newContext({serviceWorkers: "block", acceptDownloads: false});
+    const context = await browser.newContext({serviceWorkers: "block", acceptDownloads: false, locale: "en-US"});
     await context.route("**/*", (route) => {
       const request = route.request();
-      return allowed(request.url()) && !["image", "font"].includes(request.resourceType())
-        ? route.continue() : route.abort();
+      if (!allowed(request.url(), target.origin)) {
+        if (request.resourceType() === "script") diagnostics.scriptsBlocked++;
+        return route.abort();
+      }
+      return ["image", "font"].includes(request.resourceType()) ? route.abort() : route.continue();
     });
     await context.routeWebSocket(/.*/, (ws) => ws.close());
     if (trial === "--test-tone") {
       const tone = join(home, "tone.wav");
+      const warmup = join(home, "warmup.wav");
       await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", tone],
         {env, timeout: 5000});
+      await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100", "-t", "0.09", warmup],
+        {env, timeout: 5000});
       const wav = (await readFile(tone)).toString("base64");
+      const silence = (await readFile(warmup)).toString("base64");
       await context.route(songUrl, (route) => route.fulfill({contentType: "text/html", body: `
         <button aria-label="Play" style="opacity:0"></button>
-        <button onclick="document.querySelector('audio').play()">Play</button>
-        <audio preload="auto" src="data:audio/wav;base64,${wav}"></audio>
+        <button id="song-play">Play</button>
+        <audio preload="auto" src="data:audio/wav;base64,${silence}"></audio>
+        <audio id="song-audio"></audio>
         <dialog aria-labelledby="invitation">
           <h1 id="invitation">Join Test Artist on Suno</h1>
           <button onclick="this.closest('dialog').close()">Close</button>
         </dialog>
-        <script>document.querySelector('dialog').showModal()</script>
+        <script>
+          const warmup = document.querySelector('audio');
+          const song = document.getElementById('song-audio');
+          song.src = URL.createObjectURL(new Blob([Uint8Array.from(atob('${wav}'), c => c.charCodeAt(0))], {type: 'audio/wav'}));
+          document.getElementById('song-play').onclick = () => {
+            warmup.play();
+            setTimeout(() => song.play(), 200);
+          };
+          document.querySelector('dialog').showModal();
+        </script>
       `}));
     }
     const page = await context.newPage();
+    page.on("pageerror", () => { diagnostics.pageErrors++; });
+    page.on("response", (response) => {
+      const type = response.request().resourceType();
+      if (isMediaRequest(response.request()) && [401, 403, 429].includes(response.status())) diagnostics.mediaDenied++;
+      if (type === "script" && response.status() >= 400) diagnostics.scriptsFailed++;
+    });
+    page.on("requestfailed", (request) => {
+      if (isMediaRequest(request)) diagnostics.mediaFailed++;
+    });
     await page.addInitScript(() => {
-      // Keep the first player started by the public Play button. Stop at the end
-      // of this track even if the site automatically starts a different song.
+      // The page can play a sub-second warm-up clip before starting the song.
+      // Wait for a real track to advance, then pin it so autoplay cannot switch songs.
+      const candidates = new Set();
       let selected;
       let source;
       let ended = false;
       let armed = false;
       function observeStart(event) {
-        if (armed && !selected && event.target instanceof HTMLMediaElement) {
-          selected = event.target;
-          source = selected.currentSrc;
-          selected.addEventListener("ended", () => { ended = true; }, {once: true});
-        }
+        if (armed && !selected && event.target instanceof HTMLMediaElement) candidates.add(event.target);
       }
       document.addEventListener("playing", observeStart, true);
       // Some web players create an Audio element without mounting it in the DOM.
@@ -133,10 +166,22 @@ async function record() {
         return Reflect.apply(originalPlay, this, args);
       };
       window.foveaArmPlayback = () => { armed = true; };
-      window.foveaPlayback = () => selected && ({
-        position: selected.currentTime, duration: selected.duration, ended,
-        replaced: selected.currentSrc !== source,
-      });
+      window.foveaPlayback = () => {
+        if (!selected && armed) {
+          // Include mounted media in case the site swaps handlers during hydration.
+          const media = [...candidates, ...document.querySelectorAll("audio, video")];
+          selected = media.find((track) => !track.paused && !track.muted && track.volume > 0
+            && Number.isFinite(track.duration) && track.duration >= 1 && track.currentTime > 0.02);
+          if (selected) {
+            source = selected.currentSrc;
+            selected.addEventListener("ended", () => { ended = true; }, {once: true});
+          }
+        }
+        return selected && ({
+          position: selected.currentTime, duration: selected.duration, ended,
+          replaced: selected.currentSrc !== source,
+        });
+      };
     });
     try {
       const response = await page.goto(songUrl, {waitUntil: "domcontentloaded", timeout: 15000});
@@ -159,8 +204,12 @@ async function record() {
       await closeOptionalInvite();
       await playButtons.first().waitFor({state: "visible", timeout: 5000});
     } catch {
-      fail("play");
+      fail("play_controls");
     }
+    // The server-rendered Play button may be visible before its click handler
+    // has been wired up. Give the actual player time to mount before recording.
+    await page.waitForFunction(() => document.querySelector('audio, [aria-label="Playback progress"]'),
+      undefined, {timeout: 5000}).catch(() => {});
 
     encoder = begin("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-y",
@@ -181,7 +230,7 @@ async function record() {
       await page.evaluate(() => window.foveaArmPlayback());
       await play.click({timeout: 5000});
     } catch {
-      fail("play");
+      fail("play_click");
     }
 
     let lastPosition = 0;
@@ -200,7 +249,9 @@ async function record() {
         break;
       }
       if (state?.replaced || encoder.child.exitCode !== null) fail("interrupted");
-      if (Date.now() - lastAdvance > 10000) fail(lastPosition ? "interrupted" : "play");
+      if (Date.now() - lastAdvance > 10000) {
+        fail(lastPosition ? "interrupted" : diagnostics.mediaDenied ? "media_denied" : "play_start");
+      }
       await delay(200);
     }
     if (!expected) fail("interrupted");
@@ -217,6 +268,6 @@ async function record() {
 try {
   await record();
 } catch (error) {
-  console.log(JSON.stringify({error: error instanceof RecordingError ? error.message : "runtime"}));
+  console.log(JSON.stringify({error: error instanceof RecordingError ? error.message : "runtime", diagnostics}));
   process.exitCode = 1;
 }
