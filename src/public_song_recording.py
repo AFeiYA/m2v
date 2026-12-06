@@ -114,16 +114,19 @@ def fetch_public_song(value: str) -> SunoSong:
     )
 
 
-def _safe_network_row(row: dict) -> dict:
+def _safe_network_row(row: dict, *, blocked: bool = False) -> dict:
     host = row.get("host")
-    if (not isinstance(host, str) or len(host) > 80
-            or not re.fullmatch(r"(?:[a-z0-9-]+\.)*suno\.(?:com|ai)", host)):
+    external = ("external", "hcaptcha", "cloudflare_challenge", "google_accounts", "stripe")
+    if not isinstance(host, str) or len(host) > 80:
+        return {}
+    if not re.fullmatch(r"(?:[a-z0-9-]+\.)*suno\.(?:com|ai)", host) and not (blocked and host in external):
         return {}
     safe = {"host": host}
     for key, values in {
         "phase": ("load", "play"),
-        "type": ("document", "fetch", "xhr", "media", "script", "other"),
+        "type": ("document", "fetch", "xhr", "media", "script", "other", "websocket"),
         "kind": ("document", "fetch", "media", "script"),
+        "format": ("media", "json", "html", "binary", "other"),
     }.items():
         if row.get(key) in values:
             safe[key] = row[key]
@@ -145,7 +148,7 @@ def _safe_player_row(row: dict) -> dict:
     safe = {}
     if row.get("source") in ("blob", "data", "url", "empty"):
         safe["source"] = row["source"]
-    for key in ("attempted", "paused"):
+    for key in ("attempted", "paused", "hasSrc"):
         if type(row.get(key)) is bool:
             safe[key] = row[key]
     for key, high in (
@@ -166,6 +169,18 @@ def _safe_trace(trace) -> dict:
         rows = trace.get(key)
         if isinstance(rows, list):
             safe[key] = [entry for row in rows[:limit] if isinstance(row, dict) and (entry := sanitize(row))]
+    blocked = trace.get("blocked")
+    if isinstance(blocked, list):
+        safe["blocked"] = [
+            entry for row in blocked[:16]
+            if isinstance(row, dict) and (entry := _safe_network_row(row, blocked=True))
+        ]
+    mse = trace.get("mse")
+    if isinstance(mse, dict):
+        safe["mse"] = {key: mse[key] for key in ("aac", "mp3", "opus") if type(mse.get(key)) is bool}
+    browser = trace.get("browserVersion")
+    if isinstance(browser, str) and re.fullmatch(r"\d{1,4}(?:\.\d{1,6}){0,3}", browser):
+        safe["browserVersion"] = browser
     if type(trace.get("omitted")) is int:
         safe["omitted"] = min(max(trace["omitted"], 0), 999)
     return safe

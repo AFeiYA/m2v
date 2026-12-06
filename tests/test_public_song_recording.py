@@ -88,11 +88,20 @@ def test_recording_failure_trace_only_logs_allowed_fields():
         ],
         "player": [{"source": "blob", "paused": True, "attempted": True, "mediaError": 4,
                     "durationMs": None, "positionMs": 0, "src": SONG}],
+        "blocked": [
+            {"phase": "load", "host": "hcaptcha", "type": "script", "count": 1},
+            {"phase": "play", "host": "unlisted.example.com", "type": "fetch"},
+        ],
+        "mse": {"aac": False, "mp3": True, "opus": SONG},
+        "browserVersion": "154.0.100.2",
         "omitted": 3,
     })
     assert safe == {
         "network": [{"host": "cdn1.suno.ai", "phase": "play", "type": "media", "kind": "media",
                      "status": 403, "songMatch": True, "count": 1}],
         "player": [{"source": "blob", "paused": True, "attempted": True, "mediaError": 4, "positionMs": 0}],
+        "blocked": [{"host": "hcaptcha", "phase": "load", "type": "script", "count": 1}],
+        "mse": {"aac": False, "mp3": True},
+        "browserVersion": "154.0.100.2",
         "omitted": 3,
     }
