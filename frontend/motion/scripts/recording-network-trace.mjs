@@ -1,4 +1,6 @@
-const sunoHost = /^(?:[a-z0-9-]+\.)*suno\.(com|ai)$/;
+import {playbackCdnHost, sunoHost} from "./recording-network-policy.mjs";
+
+const isPlaybackHost = (host) => sunoHost.test(host) || host === playbackCdnHost;
 const mediaPath = /\.(?:mp3|wav|aac|m4a|ogg|opus|mp4|webm|m3u8|m4s)$/i;
 const mediaContentType = /^(?:audio\/|video\/|application\/(?:vnd\.apple\.mpegurl|x-mpegurl|dash\+xml)(?:;|$))/i;
 const denialStatuses = [401, 403, 429];
@@ -33,11 +35,11 @@ export function createRecordingNetworkTrace(songId) {
     },
     record(request, {status, contentType = "", failure}) {
       const url = new URL(request.url());
-      if (url.protocol !== "https:" || !sunoHost.test(url.hostname) || url.hostname.length > 80) return;
+      if (url.protocol !== "https:" || !isPlaybackHost(url.hostname) || url.hostname.length > 80) return;
 
       const type = request.resourceType();
       const format = responseFormat(contentType);
-      const media = type === "media" || format === "media"
+      const media = type === "media" || format === "media" || url.hostname === playbackCdnHost
         || mediaPath.test(url.pathname);
       const fetch = type === "fetch" || type === "xhr";
       if (!media && !fetch && type !== "document" && !(type === "script" && (failure || status >= 400))) return;
@@ -48,7 +50,8 @@ export function createRecordingNetworkTrace(songId) {
       if (phase === "play" && kind === "media" && songMatch && denialStatuses.includes(status)) {
         songMediaDenied = true;
       }
-      const entry = {phase, host: url.hostname, type, kind, songMatch, status, error, format};
+      const worker = Boolean(request.serviceWorker?.());
+      const entry = {phase, host: url.hostname, type, kind, songMatch, status, error, format, worker};
       const key = JSON.stringify(entry);
       const previous = entries.get(key);
       if (previous) {
@@ -65,7 +68,7 @@ export function createRecordingNetworkTrace(songId) {
     recordBlocked(value, type) {
       const url = new URL(value);
       if (!["https:", "wss:"].includes(url.protocol) || !playbackRequestTypes.includes(type)) return;
-      const host = sunoHost.test(url.hostname) && url.hostname.length <= 80
+      const host = isPlaybackHost(url.hostname) && url.hostname.length <= 80
         ? url.hostname : externalHostGroups.find(([pattern]) => pattern.test(url.hostname))?.[1] ?? "external";
       const entry = {phase, host, type};
       const key = JSON.stringify(entry);

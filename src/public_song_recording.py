@@ -119,7 +119,8 @@ def _safe_network_row(row: dict, *, blocked: bool = False) -> dict:
     external = ("external", "hcaptcha", "cloudflare_challenge", "google_accounts", "stripe")
     if not isinstance(host, str) or len(host) > 80:
         return {}
-    if not re.fullmatch(r"(?:[a-z0-9-]+\.)*suno\.(?:com|ai)", host) and not (blocked and host in external):
+    if (not re.fullmatch(r"(?:[a-z0-9-]+\.)*suno\.(?:com|ai)", host)
+            and host != "d2lwuy8qc234o3.cloudfront.net" and not (blocked and host in external)):
         return {}
     safe = {"host": host}
     for key, values in {
@@ -136,8 +137,9 @@ def _safe_network_row(row: dict, *, blocked: bool = False) -> dict:
     count = row.get("count")
     if type(count) is int and count > 0:
         safe["count"] = min(count, 999)
-    if type(row.get("songMatch")) is bool:
-        safe["songMatch"] = row["songMatch"]
+    for key in ("songMatch", "worker"):
+        if type(row.get(key)) is bool:
+            safe[key] = row[key]
     error = row.get("error")
     if isinstance(error, str) and re.fullmatch(r"net::ERR_[A-Z0-9_]{1,48}|network_error", error):
         safe["error"] = error
@@ -181,6 +183,8 @@ def _safe_trace(trace) -> dict:
     browser = trace.get("browserVersion")
     if isinstance(browser, str) and re.fullmatch(r"\d{1,4}(?:\.\d{1,6}){0,3}", browser):
         safe["browserVersion"] = browser
+    if type(trace.get("serviceWorkerControlled")) is bool:
+        safe["serviceWorkerControlled"] = trace["serviceWorkerControlled"]
     if type(trace.get("omitted")) is int:
         safe["omitted"] = min(max(trace["omitted"], 0), 999)
     return safe
