@@ -105,20 +105,28 @@ async function record() {
       const request = route.request();
       if (!allowed(request.url(), target.origin)) {
         if (request.resourceType() === "script") diagnostics.scriptsBlocked++;
+        network.recordBlocked(request.url(), request.resourceType());
         return route.abort();
       }
       return ["image", "font"].includes(request.resourceType()) ? route.abort() : route.continue();
     });
-    await context.routeWebSocket(/.*/, (ws) => ws.close());
+    await context.routeWebSocket(/.*/, (ws) => {
+      network.recordBlocked(ws.url(), "websocket");
+      return ws.close();
+    });
     if (trial === "--test-tone") {
-      const tone = join(home, "tone.wav");
+      const tone = join(home, "tone.webm");
       const warmup = join(home, "warmup.wav");
-      await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", tone],
-        {env, timeout: 5000});
+      await exec("ffmpeg", [
+        "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+        "-c:a", "libopus", tone,
+      ], {env, timeout: 5000});
       await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100", "-t", "0.09", warmup],
         {env, timeout: 5000});
-      const wav = (await readFile(tone)).toString("base64");
       const silence = (await readFile(warmup)).toString("base64");
+      const streamUrl = new URL("/recording-fixture", target).href;
+      const audio = await readFile(tone);
+      await context.route(streamUrl, (route) => route.fulfill({contentType: "audio/webm", body: audio}));
       await context.route(songUrl, (route) => route.fulfill({contentType: "text/html", body: `
         <button aria-label="Play" style="opacity:0"></button>
         <button id="song-play">Play</button>
@@ -131,10 +139,19 @@ async function record() {
         <script>
           const warmup = document.querySelector('audio');
           const song = document.getElementById('song-audio');
-          song.src = URL.createObjectURL(new Blob([Uint8Array.from(atob('${wav}'), c => c.charCodeAt(0))], {type: 'audio/wav'}));
-          document.getElementById('song-play').onclick = () => {
+          const media = new MediaSource();
+          const opened = new Promise(resolve => media.addEventListener('sourceopen', resolve, {once: true}));
+          song.src = URL.createObjectURL(media);
+          document.getElementById('song-play').onclick = async () => {
             warmup.play();
-            setTimeout(() => song.play(), 200);
+            await opened;
+            const bytes = await (await fetch('${streamUrl}')).arrayBuffer();
+            const buffer = media.addSourceBuffer('audio/webm; codecs="opus"');
+            buffer.addEventListener('updateend', () => {
+              media.endOfStream();
+              song.play();
+            }, {once: true});
+            buffer.appendBuffer(bytes);
           };
           document.querySelector('dialog').showModal();
         </script>
@@ -181,6 +198,7 @@ async function record() {
           source: track.currentSrc.startsWith("blob:") ? "blob"
             : track.currentSrc.startsWith("data:") ? "data" : track.currentSrc ? "url" : "empty",
           attempted: attempted.has(track), paused: track.paused,
+          hasSrc: Boolean(track.getAttribute("src") || track.querySelector('source[src]:not([src=""])')),
           readyState: track.readyState, networkState: track.networkState,
           mediaError: track.error?.code ?? 0,
           positionMs: Math.round(track.currentTime * 1000),
@@ -282,11 +300,20 @@ async function record() {
     await checkRecording(destination, expected, env);
   } catch (error) {
     trace = network.snapshot();
+    trace.browserVersion = browser?.version();
     if (page && !page.isClosed()) {
-      trace.player = await Promise.race([
-        page.evaluate(() => window.foveaPlaybackDiagnostics?.()).catch(() => null),
-        delay(750, null),
+      const playback = await Promise.race([
+        page.evaluate(() => ({
+          player: window.foveaPlaybackDiagnostics?.(),
+          mse: Object.fromEntries([
+            ["aac", 'audio/mp4; codecs="mp4a.40.2"'],
+            ["mp3", "audio/mpeg"],
+            ["opus", 'audio/webm; codecs="opus"'],
+          ].map(([name, mime]) => [name, window.MediaSource?.isTypeSupported(mime) ?? false])),
+        })).catch(() => ({})),
+        delay(750, {}),
       ]);
+      Object.assign(trace, playback);
     }
     throw error;
   } finally {

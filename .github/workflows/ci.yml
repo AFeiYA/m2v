@@ -91,7 +91,7 @@ jobs:
             sudo apt-get install -y ffmpeg
           fi
 
-      - name: Verify cloud recording with a synthetic tone
+      - name: Verify cloud recording with a synthetic MediaSource stream
         if: github.ref == 'refs/heads/staging' && steps.render_scope.outputs.run_render_tests == '1'
         working-directory: frontend/motion
         run: |

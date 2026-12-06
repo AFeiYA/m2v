@@ -1,9 +1,27 @@
 const sunoHost = /^(?:[a-z0-9-]+\.)*suno\.(com|ai)$/;
 const mediaPath = /\.(?:mp3|wav|aac|m4a|ogg|opus|mp4|webm|m3u8|m4s)$/i;
+const mediaContentType = /^(?:audio\/|video\/|application\/(?:vnd\.apple\.mpegurl|x-mpegurl|dash\+xml)(?:;|$))/i;
 const denialStatuses = [401, 403, 429];
+const externalHostGroups = [
+  [/(^|\.)hcaptcha\.com$/, "hcaptcha"],
+  [/^challenges\.cloudflare\.com$/, "cloudflare_challenge"],
+  [/^accounts\.google\.com$/, "google_accounts"],
+  [/^js\.stripe\.com$/, "stripe"],
+];
+const playbackRequestTypes = ["script", "fetch", "xhr", "media", "document", "websocket"];
+
+function responseFormat(contentType) {
+  const mime = contentType.toLowerCase().split(";")[0].trim();
+  if (mediaContentType.test(mime)) return "media";
+  if (mime.includes("json")) return "json";
+  if (mime === "text/html") return "html";
+  if (mime === "application/octet-stream") return "binary";
+  return mime ? "other" : undefined;
+}
 
 export function createRecordingNetworkTrace(songId) {
   const entries = new Map();
+  const blocked = new Map();
   const songPattern = new RegExp(`(?:^|[^0-9a-f])${songId}(?:$|[^0-9a-f])`, "i");
   let phase = "load";
   let songMediaDenied = false;
@@ -18,7 +36,8 @@ export function createRecordingNetworkTrace(songId) {
       if (url.protocol !== "https:" || !sunoHost.test(url.hostname) || url.hostname.length > 80) return;
 
       const type = request.resourceType();
-      const media = type === "media" || /^(?:audio|video)\//i.test(contentType)
+      const format = responseFormat(contentType);
+      const media = type === "media" || format === "media"
         || mediaPath.test(url.pathname);
       const fetch = type === "fetch" || type === "xhr";
       if (!media && !fetch && type !== "document" && !(type === "script" && (failure || status >= 400))) return;
@@ -29,7 +48,7 @@ export function createRecordingNetworkTrace(songId) {
       if (phase === "play" && kind === "media" && songMatch && denialStatuses.includes(status)) {
         songMediaDenied = true;
       }
-      const entry = {phase, host: url.hostname, type, kind, songMatch, status, error};
+      const entry = {phase, host: url.hostname, type, kind, songMatch, status, error, format};
       const key = JSON.stringify(entry);
       const previous = entries.get(key);
       if (previous) {
@@ -43,12 +62,23 @@ export function createRecordingNetworkTrace(songId) {
     hasSongMediaDenial() {
       return songMediaDenied;
     },
+    recordBlocked(value, type) {
+      const url = new URL(value);
+      if (!["https:", "wss:"].includes(url.protocol) || !playbackRequestTypes.includes(type)) return;
+      const host = sunoHost.test(url.hostname) && url.hostname.length <= 80
+        ? url.hostname : externalHostGroups.find(([pattern]) => pattern.test(url.hostname))?.[1] ?? "external";
+      const entry = {phase, host, type};
+      const key = JSON.stringify(entry);
+      const previous = blocked.get(key);
+      if (previous) previous.count++;
+      else if (blocked.size < 16) blocked.set(key, {...entry, count: 1});
+    },
     snapshot() {
       const priority = ({phase, songMatch, kind, status, error}) =>
         (songMatch ? 8 : 0) + (error || status >= 400 ? 4 : 0)
         + (kind === "media" || kind === "document" ? 2 : 0) + (phase === "play" ? 1 : 0);
       const network = [...entries.values()].sort((a, b) => priority(b) - priority(a)).slice(0, 16);
-      return {network, omitted: dropped + entries.size - network.length};
+      return {network, blocked: [...blocked.values()], omitted: dropped + entries.size - network.length};
     },
   };
 }

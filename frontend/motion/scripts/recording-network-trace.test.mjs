@@ -17,7 +17,7 @@ test("distinguishes play-time song media denials from other failed requests", ()
   assert.equal(trace.hasSongMediaDenial(), true);
   assert.deepEqual(trace.snapshot().network[0], {
     phase: "play", host: "cdn1.suno.ai", type: "fetch", kind: "media",
-    songMatch: true, status: 429, error: undefined, count: 1,
+    songMatch: true, status: 429, error: undefined, format: undefined, count: 1,
   });
 });
 
@@ -34,6 +34,7 @@ test("network trace redacts URLs and request error details", () => {
   assert.ok(result.network.every((entry) => entry.songMatch));
   assert.ok(result.network.some((entry) => entry.error === "net::ERR_CONNECTION_RESET"));
   assert.ok(result.network.some((entry) => entry.error === "network_error"));
+  assert.ok(result.network.some((entry) => entry.status === 206 && entry.format === "media"));
   assert.doesNotMatch(JSON.stringify(result), new RegExp(`${songId}|signed-value|example\\.com|https://`));
 });
 
@@ -51,4 +52,20 @@ test("trace output is bounded and keeps a target media denial above ancillary re
   assert.equal(network[0].songMatch, true);
   assert.equal(network[0].count, 2);
   assert.equal(omitted, 85);
+});
+
+test("records local egress blocks separately without logging arbitrary external hosts", () => {
+  const trace = createRecordingNetworkTrace(songId);
+  trace.recordBlocked("https://js.hcaptcha.com/api.js", "script");
+  trace.recordBlocked("https://analytics.example.com/id?secret", "fetch");
+  trace.recordBlocked("https://analytics-two.example.com/id", "fetch");
+  trace.beginPlayback();
+  trace.recordBlocked("wss://socket.suno.com/music?secret", "websocket");
+  trace.recordBlocked("https://analytics.example.com/cover.jpg", "image");
+  assert.deepEqual(trace.snapshot().blocked, [
+    {phase: "load", host: "hcaptcha", type: "script", count: 1},
+    {phase: "load", host: "external", type: "fetch", count: 2},
+    {phase: "play", host: "socket.suno.com", type: "websocket", count: 1},
+  ]);
+  assert.equal(trace.hasSongMediaDenial(), false);
 });
