@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {createRecordingNetworkTrace} from "./recording-network-trace.mjs";
+import {allowsRecordingRequest, playbackCdnHost} from "./recording-network-policy.mjs";
 
 const songId = "45ee69c4-412d-420c-9777-2fdbf6322597";
 const request = (url, type) => ({url: () => url, resourceType: () => type});
@@ -17,7 +18,7 @@ test("distinguishes play-time song media denials from other failed requests", ()
   assert.equal(trace.hasSongMediaDenial(), true);
   assert.deepEqual(trace.snapshot().network[0], {
     phase: "play", host: "cdn1.suno.ai", type: "fetch", kind: "media",
-    songMatch: true, status: 429, error: undefined, format: undefined, count: 1,
+    songMatch: true, status: 429, error: undefined, format: undefined, worker: false, count: 1,
   });
 });
 
@@ -68,4 +69,24 @@ test("records local egress blocks separately without logging arbitrary external 
     {phase: "play", host: "socket.suno.com", type: "websocket", count: 1},
   ]);
   assert.equal(trace.hasSongMediaDenial(), false);
+});
+
+test("only the same-origin Suno worker can read from the exact playback CDN", () => {
+  const origin = "https://suno.com";
+  const media = `https://${playbackCdnHost}/stream`;
+  const allowed = (url, method = "GET", owner = `${origin}/worker.js`) =>
+    allowsRecordingRequest({
+      url: () => url,
+      method: () => method,
+      serviceWorker: () => owner && {url: () => owner},
+    }, origin);
+
+  assert.equal(allowed(media), true);
+  assert.equal(allowed(media, "POST"), false);
+  assert.equal(allowed(media, "GET", null), false);
+  assert.equal(allowed(media, "GET", "https://other.suno.com/worker.js"), false);
+  assert.equal(allowed("https://another.cloudfront.net/stream"), false);
+  assert.equal(allowed(`https://${playbackCdnHost}.example.net/stream`), false);
+  assert.equal(allowed(`https://${playbackCdnHost}:8443/stream`), false);
+  assert.equal(allowed("https://cdn.suno.ai/stream", "GET", null), true);
 });

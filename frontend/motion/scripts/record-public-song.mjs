@@ -7,6 +7,7 @@ import {setTimeout as delay} from "node:timers/promises";
 import {promisify} from "node:util";
 import {chromium} from "playwright-core";
 import {createRecordingNetworkTrace} from "./recording-network-trace.mjs";
+import {allowsRecordingRequest, playbackCdnHost, resolverRules} from "./recording-network-policy.mjs";
 
 const exec = promisify(execFile);
 const [songUrl, destination, executablePath, seconds, trial] = process.argv.slice(2);
@@ -17,14 +18,6 @@ let trace = {};
 
 class RecordingError extends Error {}
 const fail = (code) => { throw new RecordingError(code); };
-
-function allowed(url, songOrigin) {
-  const target = new URL(url);
-  // A same-origin blob is a browser object used by MediaSource, not a remote host.
-  if (target.protocol === "blob:") return target.origin === songOrigin;
-  return target.protocol === "https:" && !target.port && !target.username && !target.password
-    && /(^|\.)suno\.(com|ai)$/.test(target.hostname);
-}
 
 function isMediaRequest(request) {
   const type = request.resourceType();
@@ -86,6 +79,8 @@ async function record() {
   const env = {...process.env, HOME: home, XDG_CONFIG_HOME: home, XDG_RUNTIME_DIR: home,
     PULSE_SERVER: `unix:${socket}`, PULSE_SINK: "fovea"};
   const network = createRecordingNetworkTrace(target.pathname.split("/").pop());
+  const fixtureProbeUrl = "https://recording-fixture.invalid/blocked";
+  let fixtureProbeBlocked = false;
   let pulse, encoder, browser, page;
   try {
     pulse = begin("pulseaudio", [
@@ -98,12 +93,15 @@ async function record() {
       executablePath, env, timeout: 12000, headless: true,
       ignoreDefaultArgs: ["--mute-audio"],
       args: ["--disable-background-networking", "--disable-extensions",
-        "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE suno.com, EXCLUDE *.suno.com, EXCLUDE suno.ai, EXCLUDE *.suno.ai"],
+        `--host-resolver-rules=${resolverRules}`],
     });
-    const context = await browser.newContext({serviceWorkers: "block", acceptDownloads: false, locale: "en-US"});
+    // The song player can serve its stream through a same-origin service worker.
+    // BrowserContext routing also filters network requests made by that worker.
+    const context = await browser.newContext({serviceWorkers: "allow", acceptDownloads: false, locale: "en-US"});
     await context.route("**/*", (route) => {
       const request = route.request();
-      if (!allowed(request.url(), target.origin)) {
+      if (!allowsRecordingRequest(request, target.origin)) {
+        if (trial === "--test-tone" && request.url() === fixtureProbeUrl) fixtureProbeBlocked = true;
         if (request.resourceType() === "script") diagnostics.scriptsBlocked++;
         network.recordBlocked(request.url(), request.resourceType());
         return route.abort();
@@ -124,12 +122,31 @@ async function record() {
       await exec("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100", "-t", "0.09", warmup],
         {env, timeout: 5000});
       const silence = (await readFile(warmup)).toString("base64");
-      const streamUrl = new URL("/recording-fixture", target).href;
+      const workerUrl = new URL("/recording-fixture-worker.js", target).href;
+      const streamUrl = new URL("/recording-fixture-stream", target).href;
+      const audioUrl = `https://${playbackCdnHost}/recording-fixture-audio`;
       const audio = await readFile(tone);
-      await context.route(streamUrl, (route) => route.fulfill({contentType: "audio/webm", body: audio}));
+      await context.route(audioUrl, (route) => {
+        if (!allowsRecordingRequest(route.request(), target.origin)) return route.abort();
+        return route.fulfill({
+          contentType: "audio/webm", body: audio, headers: {"Access-Control-Allow-Origin": target.origin},
+        });
+      });
+      await context.route(streamUrl, (route) => route.fulfill({status: 404}));
+      await context.route(workerUrl, (route) => route.fulfill({contentType: "text/javascript", body: `
+        self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+        self.addEventListener('fetch', event => {
+          if (event.request.url !== '${streamUrl}') return;
+          event.respondWith((async () => {
+            const blocked = await fetch('${fixtureProbeUrl}', {mode: 'no-cors'}).then(() => false, () => true);
+            return blocked ? fetch('${audioUrl}') : new Response('', {status: 502});
+          })());
+        });
+      `}));
       await context.route(songUrl, (route) => route.fulfill({contentType: "text/html", body: `
         <button aria-label="Play" style="opacity:0"></button>
         <button id="song-play">Play</button>
+        <div aria-label="Playback progress"></div>
         <audio preload="auto" src="data:audio/wav;base64,${silence}"></audio>
         <audio id="song-audio"></audio>
         <dialog aria-labelledby="invitation">
@@ -139,6 +156,7 @@ async function record() {
         <script>
           const warmup = document.querySelector('audio');
           const song = document.getElementById('song-audio');
+          navigator.serviceWorker.register('${workerUrl}');
           const media = new MediaSource();
           const opened = new Promise(resolve => media.addEventListener('sourceopen', resolve, {once: true}));
           song.src = URL.createObjectURL(media);
@@ -159,13 +177,13 @@ async function record() {
     }
     page = await context.newPage();
     page.on("pageerror", () => { diagnostics.pageErrors++; });
-    page.on("response", (response) => {
+    context.on("response", (response) => {
       const type = response.request().resourceType();
       if (isMediaRequest(response.request()) && [401, 403, 429].includes(response.status())) diagnostics.mediaDenied++;
       if (type === "script" && response.status() >= 400) diagnostics.scriptsFailed++;
       network.record(response.request(), {status: response.status(), contentType: response.headers()["content-type"]});
     });
-    page.on("requestfailed", (request) => {
+    context.on("requestfailed", (request) => {
       if (isMediaRequest(request)) diagnostics.mediaFailed++;
       network.record(request, {failure: request.failure()?.errorText ?? "network_error"});
     });
@@ -223,8 +241,24 @@ async function record() {
       };
     });
     try {
-      const response = await page.goto(songUrl, {waitUntil: "domcontentloaded", timeout: 15000});
-      if (!response?.ok() || new URL(page.url()).pathname.toLowerCase() !== target.pathname.toLowerCase()) fail("page");
+      const navigation = {waitUntil: "domcontentloaded", timeout: 15000};
+      function checkPage(response) {
+        const location = new URL(page.url());
+        if (!response?.ok() || location.origin !== target.origin
+            || location.pathname.toLowerCase() !== target.pathname.toLowerCase()) fail("page");
+      }
+      checkPage(await page.goto(songUrl, navigation));
+      const playerWorker = await page.waitForFunction(async () => {
+        const workers = navigator.serviceWorker;
+        if (workers?.controller) return "controlled";
+        return (await workers?.getRegistration())?.active?.state === "activated" ? "active" : null;
+      }, undefined, {timeout: 4500}).catch(() => null);
+      if (playerWorker) {
+        const state = await playerWorker.jsonValue();
+        await playerWorker.dispose();
+        // A newly installed worker may control only subsequent navigations.
+        if (state === "active") checkPage(await page.reload(navigation));
+      }
     } catch {
       fail("page");
     }
@@ -247,8 +281,12 @@ async function record() {
     }
     // The server-rendered Play button may be visible before its click handler
     // has been wired up. Give the actual player time to mount before recording.
-    await page.waitForFunction(() => document.querySelector('audio, [aria-label="Playback progress"]'),
+    await page.waitForFunction(() => document.querySelector('[aria-label="Playback progress"]')
+        && [...document.querySelectorAll("audio")].some((audio) => audio.readyState >= 2),
       undefined, {timeout: 5000}).catch(() => {});
+    // The UI can mount before Suno finishes choosing its stream transport.
+    // Let that bootstrap finish before clicking Play in a cold browser.
+    if (trial !== "--test-tone") await delay(6500);
 
     encoder = begin("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-y",
@@ -295,6 +333,7 @@ async function record() {
       await delay(200);
     }
     if (!expected) fail("interrupted");
+    if (trial === "--test-tone" && !fixtureProbeBlocked) fail("runtime");
     encoder.child.stdin.end("q\n");
     if (await Promise.race([encoder.done, delay(5000, -1)]) !== 0) fail("audio");
     await checkRecording(destination, expected, env);
@@ -305,6 +344,7 @@ async function record() {
       const playback = await Promise.race([
         page.evaluate(() => ({
           player: window.foveaPlaybackDiagnostics?.(),
+          serviceWorkerControlled: Boolean(navigator.serviceWorker?.controller),
           mse: Object.fromEntries([
             ["aac", 'audio/mp4; codecs="mp4a.40.2"'],
             ["mp3", "audio/mpeg"],
